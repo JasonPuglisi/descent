@@ -17,6 +17,9 @@
   "author": "Jason Puglisi <jason@pugli.si> (https://pugli.si)",
   "main": "server.js",
   "type": "module",
+  "engines": {
+    "node": "24.x"
+  },
   "scripts": {
     "start": "node server.js",
     "dev": "gulp",
@@ -49,7 +52,9 @@
     "nodemon": "^3.1.14",
     "sass": "^1.109.0"
   },
-  "resolutions": {
-    "nodemon/minimatch": "^11.0.1"
+  "overrides": {
+    "nodemon": {
+      "minimatch": "^11.0.1"
+    }
   }
 }

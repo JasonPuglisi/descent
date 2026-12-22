@@ -19,16 +19,16 @@ starting it.
 ## Checking your work
 
 ```bash
-yarn                                              # install
-yarn test                                         # build, lint, unit tests: what CI runs
-yarn gulp build && yarn smoke                     # the real server in Chromium and WebKit, with fake APIs
-yarn dev                                          # rebuild and reload on save, on port 3333
+npm ci                                            # install
+npm test                                          # build, lint, unit tests: what CI runs
+npx gulp build && npm run smoke                   # the real server in Chromium and WebKit, with fake APIs
+npm run dev                                       # rebuild and reload on save, on port 3333
 ```
 
 | Change | Also passes when |
 |---|---|
 | One module | `node --test test/<name>.test.js` |
-| Anything a page shows or loads | `yarn smoke`. Once per machine: `yarn playwright install chromium webkit` |
+| Anything a page shows or loads | `npm run smoke`. Once per machine: `npx playwright install chromium webkit` |
 | A new environment variable | it's in `.github/workflows/deploy-app-engine.yaml` and the README. Otherwise it's silently missing in production |
 | `scripts/clean-registry.js` | a run with `DRY_RUN=1` lists only what you expect |
 
@@ -56,7 +56,7 @@ which Dependabot can't see.
 ## Traps
 
 - **Don't add a `build` or `gcp-build` script to `package.json`.** App Engine runs either one during a deploy, where it
-  fails. An empty `gcp-build`, which Google suggests, also breaks under Yarn 1.
+  fails.
 - **Every `script` tag needs `nonce=nonce`,** or the Content-Security-Policy blocks it. Keep both the nonce and
   `'strict-dynamic'`: Cloudflare's injected script needs them.
 - **Nothing on a page loads from another site.** Fonts, icons and libraries come from npm or `source/vendor/`, and gulp
