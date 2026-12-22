@@ -107,8 +107,13 @@ async function getRecentTracks() {
 // whatever code they loaded with, including how they talk to the server. When
 // a deploy changes the version, reload to pick it up. The delay is random so
 // every open display doesn't come back in the same second.
+//
+// A reload that fails leaves the browser's error page, with no script on it to
+// try again, so the page has to load here first.
 let reloadScheduled = false;
 let reloadSpread = 30000;
+let reloadRetryMin = 15000;
+let reloadRetryMax = 10 * 60 * 1000;
 
 async function checkVersion() {
   let data = await getJson('/app/poll/interval');
@@ -119,7 +124,33 @@ async function checkVersion() {
 
   reloadScheduled = true;
   console.info(`Descent ${version} is out, reloading from ${pageVersion}`);
-  setTimeout(() => window.location.reload(), Math.random() * reloadSpread);
+  setTimeout(() => reloadWhenReady(reloadRetryMin), Math.random() * reloadSpread);
+}
+
+async function reloadWhenReady(retryIn) {
+  if (await pageLoads()) {
+    window.location.reload();
+    return;
+  }
+
+  console.warn(`The new version isn't loading yet, trying again in ${retryIn / 1000} seconds`);
+  setTimeout(() => reloadWhenReady(Math.min(reloadRetryMax, retryIn * 2)), retryIn);
+}
+
+async function pageLoads() {
+  let controller = new AbortController();
+  let timer = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    let response = await fetch(window.location.href, { 'cache': 'no-store', 'signal': controller.signal });
+    await response.text();
+
+    return response.status === 200;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function updateState(data) {

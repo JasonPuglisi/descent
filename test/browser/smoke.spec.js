@@ -33,6 +33,7 @@ async function expectFonts(page, fonts) {
 test.beforeEach(async ({ request }) => {
   await setTrack(request, { artist: 'Taio Cruz', title: 'Higher', album: 'Rokstarr', playing: true });
   await request.post(`${fake}/hue`, { data: { failure: 0, times: 0 } });
+  await request.post(`${fake}/outage`, { data: { lastfm: false } });
 });
 
 test('the landing page offers a user to try', async ({ page }) => {
@@ -77,6 +78,58 @@ test('a track change reaches an open page within a few seconds', async ({ page, 
   await expect(page.locator('.music .title')).toHaveText('Dynamite', { timeout: 6000 });
 });
 
+test('the last track stays up through a Last.fm outage, then updates resume', async ({ page, request }) => {
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  await request.post(`${fake}/outage`, { data: { lastfm: true } });
+  await setTrack(request, { title: 'Dynamite' });
+
+  // Long enough for a couple of polls to fail
+  await page.waitForTimeout(7000);
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  await request.post(`${fake}/outage`, { data: { lastfm: false } });
+  await expect(page.locator('.music .title')).toHaveText('Dynamite');
+});
+
+// Skips the page's clock ahead until something is true, since each timer is
+// only set once the request before it has finished
+async function skipUntil(page, step, check) {
+  await expect(async () => {
+    await page.clock.fastForward(step);
+    await check({ timeout: 500 });
+  }).toPass({ timeout: 15000 });
+}
+
+test('a new version reloads the page only once it loads', async ({ page }) => {
+  let version = '0.0.0-next';
+  let down = true;
+  let asked = 0;
+  let loads = 0;
+
+  await page.route('**/app/poll/interval', route => route.fulfill({ json: { version } }));
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  page.on('load', () => loads++);
+  await page.route(url => url.pathname === '/djryan', route => {
+    asked++;
+    return down ? route.fulfill({ status: 503, body: 'Unavailable' }) : route.continue();
+  });
+
+  // It asks more than once, and stays on the working page
+  await skipUntil(page, 60000, async () => expect(asked).toBeGreaterThan(1));
+  expect(loads).toBe(0);
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  version = await page.locator('.pageData').getAttribute('data-version');
+  down = false;
+  await skipUntil(page, 60000, async () => expect(loads).toBe(1));
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+});
+
 test('the page goes idle when nothing is playing', async ({ page, request }) => {
   await page.goto('/djryan');
   await expect(page.locator('.music .title')).toHaveText('Higher');
@@ -97,6 +150,80 @@ test('shortcuts toggle parts of the display', async ({ page }) => {
 
   await page.keyboard.press('w');
   await expect(page.locator('.weather')).toBeVisible();
+});
+
+test('weather hides once it is an hour old, and comes back', async ({ page }) => {
+  let down = false;
+  let failures = 0;
+  await page.route('**/app/weather', route => {
+    if (!down)
+      return route.continue();
+
+    failures++;
+    return route.fulfill({ json: { success: false } });
+  });
+
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.weather')).toBeVisible();
+
+  // Forty minutes of failures isn't long enough
+  down = true;
+  await page.clock.fastForward(40 * 60 * 1000);
+  await expect.poll(() => failures).toBeGreaterThan(0);
+  await expect(page.locator('.weather')).toBeVisible();
+
+  await skipUntil(page, 5 * 60 * 1000, options => expect(page.locator('.weather')).toBeHidden(options));
+
+  // The shortcut doesn't bring the old reading back
+  await page.keyboard.press('w');
+  await page.waitForTimeout(200);
+  await expect(page.locator('.weather')).toBeHidden();
+
+  down = false;
+  await skipUntil(page, 5 * 60 * 1000, options => expect(page.locator('.weather')).toBeVisible(options));
+});
+
+// Stands in for the browser's own location lookup, failing with each code in
+// turn before it works
+async function failLocation(page, codes) {
+  await page.addInitScript(`
+    window.locationsAsked = 0;
+    navigator.geolocation.getCurrentPosition = (success, failure) => {
+      let code = ${JSON.stringify(codes)}[window.locationsAsked++];
+
+      if (code)
+        failure({ code });
+      else
+        success({ coords: { latitude: 40.7128, longitude: -74.006 } });
+    };
+  `);
+}
+
+test('weather keeps asking for a location that is not ready yet', async ({ page }) => {
+  await failLocation(page, [2, 3]);
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+  await expect(page.locator('.weather')).toBeHidden();
+
+  await skipUntil(page, 60000, options => expect(page.locator('.weather')).toBeVisible(options));
+  expect(await page.evaluate('window.locationsAsked')).toBe(3);
+});
+
+test('weather does not ask again after being refused a location', async ({ page }) => {
+  await failLocation(page, [1]);
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  for (let i = 0; i < 3; i++) {
+    await page.clock.fastForward(20 * 60 * 1000);
+    await page.waitForTimeout(100);
+  }
+
+  expect(await page.evaluate('window.locationsAsked')).toBe(1);
+  await expect(page.locator('.weather')).toBeHidden();
 });
 
 test('settings save to cookies', async ({ page, context }) => {
