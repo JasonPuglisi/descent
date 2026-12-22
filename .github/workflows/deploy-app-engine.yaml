@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: 24
       - name: Install dependencies
-        run: yarn --frozen-lockfile
+        run: npm ci
       - name: Build
         run: npm test
       - name: Generate deployment package
@@ -58,13 +58,13 @@ jobs:
         with:
           node-version: 24
       - name: Install dependencies
-        run: yarn --frozen-lockfile
+        run: npm ci
       - name: Install Chromium and WebKit
-        run: yarn playwright install --with-deps chromium webkit
+        run: npx playwright install --with-deps chromium webkit
       - name: Build
-        run: yarn gulp build
+        run: npx gulp build
       - name: Smoke test
-        run: yarn playwright test
+        run: npm run smoke
 
   deploy:
     if: github.ref == 'refs/heads/main'

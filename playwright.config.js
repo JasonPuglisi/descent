@@ -3,7 +3,7 @@ import { defineConfig, devices } from '@playwright/test';
 // Browser smoke tests against the real server, with every upstream API faked
 // by test/browser/upstreams.js. They catch what unit tests can't: a module that
 // fails to import, a template that doesn't render, or the CSP blocking
-// something. Run `yarn gulp build` first, since the server serves public/.
+// something. Run `npx gulp build` first, since the server serves public/.
 let serverPort = 3124;
 let port = 3125;
 let fakePort = 3998;

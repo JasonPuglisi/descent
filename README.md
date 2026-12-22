@@ -10,21 +10,20 @@ Use it at [descent.live](https://descent.live), or run your own.
 
 ## Running your own
 
-You'll need a recent version of [Node.js](https://nodejs.org/en/),
-[Yarn 1](https://classic.yarnpkg.com/en/docs/install), and a
+You'll need [Node.js](https://nodejs.org/en/) 24 and a
 [Last.fm API key](https://www.last.fm/api).
 
 ```bash
-yarn                # install
-yarn gulp build     # build the static files
-LASTFM_API_KEY=your-key yarn start
+npm ci              # install
+npx gulp build      # build the static files
+LASTFM_API_KEY=your-key npm start
 ```
 
 Descent listens on port 3000. If it's reachable from the internet, put a proxy
 such as [NGINX](https://nginx.org/) in front of it.
 
-For development, `yarn dev` rebuilds and reloads on every change, on port 3333.
-`yarn test` runs the same checks as CI.
+For development, `npm run dev` rebuilds and reloads on every change, on port 3333.
+`npm test` runs the same checks as CI.
 
 ### Settings
 
