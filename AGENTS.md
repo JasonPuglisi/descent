@@ -42,7 +42,7 @@ keys, and pass in what it depends on, as `lib/spotify.js` does.
 Bump `version` in `package.json` only when a PR changes what runs: patch for fixes and runtime dependencies, minor for
 features, major for breaking cookies, stored settings or self-hosting. Tests, docs, CI and dev dependencies get no bump.
 
-**A change to anything in `source/` needs the bump to reach people.** Static files are cached for 24 hours under
+**A change to anything in `source/` needs the bump to reach people.** Static files are cached for a year under
 `/app/static/<version>/`, so without one, visitors keep the old file. Open displays check the version every minute and
 reload themselves when it changes.
 
