@@ -46,6 +46,11 @@ features, major for breaking cookies, stored settings or self-hosting. Tests, do
 `/app/static/<version>/`, so without one, visitors keep the old file. Open displays check the version every minute and
 reload themselves when it changes.
 
+Dependabot's patch and minor updates merge themselves once a month, and security fixes right away. Those merges don't
+deploy, so give your next PR a patch bump if any of them touched `dependencies`. A security fix also opens an issue
+asking for a release. New major versions are taken by hand during maintenance, along with the copies in `source/vendor/`,
+which Dependabot can't see.
+
 ## Traps
 
 - **Don't add a `build` or `gcp-build` script to `package.json`.** App Engine runs either one during a deploy, where it
