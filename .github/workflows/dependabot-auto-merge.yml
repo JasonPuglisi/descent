@@ -1,0 +1,49 @@
+name: Dependabot auto-merge
+
+# Merges Dependabot's patch and minor updates once the required checks pass. A
+# security fix that needs a major version stays open, labeled for an agent.
+on: pull_request
+
+permissions: {}
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.repository == 'JasonPuglisi/descent'
+    permissions:
+      contents: write       # merge
+      pull-requests: write  # turn on auto-merge, add labels
+      issues: write         # labels, release reminders
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      NUMBER: ${{ github.event.pull_request.number }}
+    steps:
+      - id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+
+      - name: Merge when checks pass
+        if: contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
+        run: gh pr merge --auto --squash "$NUMBER"
+
+      - name: Leave the rest for an agent
+        if: ${{ !contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type) }}
+        run: gh pr edit "$NUMBER" --add-label ready
+
+      # Merges made with this token don't start other workflows, so nothing is
+      # released or deployed. A security fix in something we ship can't wait for
+      # the next release.
+      - name: Ask for a release
+        if: >-
+          steps.meta.outputs.dependency-group == 'security' &&
+          steps.meta.outputs.package-ecosystem != 'github_actions' &&
+          (contains(steps.meta.outputs.updated-dependencies-json, ':production') ||
+          contains(steps.meta.outputs.updated-dependencies-json, 'indirect'))
+        env:
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
+        run: |
+          title="Release the security fix from #$NUMBER"
+          if [ -z "$(gh issue list --state all --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
+            gh issue create --title "$title" --label security,ready --body "#$NUMBER fixes a vulnerability in $NAMES. If any of those is in what we ship, release it the way AGENTS.md describes once the PR has merged. If they're only used for development, close this. If the PR is stuck, fix that first."
+          fi

@@ -1,25 +1,41 @@
+# Monthly, in one PR per ecosystem, which dependabot-auto-merge.yml merges once CI
+# passes. Security fixes get their own PR right away. New major versions are left
+# out: they're taken in batches during maintenance. Each ecosystem has its own day,
+# so one merge can't leave the other PR behind main.
 version: 2
 updates:
-  # Split by dependency type so each PR is cleanly one side of the release
-  # policy in AGENTS.md: runtime changes are release-worthy and need a version
-  # bump, dev-only changes are not. Grouping them together would mean opening
-  # every PR to work out which it is.
   - package-ecosystem: npm
     directory: /
     schedule:
-      interval: weekly
+      interval: cron
+      cronjob: "0 14 1 * *"
+    cooldown:
+      default-days: 7  # a bad release is usually pulled within days. Security fixes don't wait
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      runtime:
-        dependency-type: production
+      updates:
         patterns: ["*"]
-      development:
-        dependency-type: development
+      # One PR for every open advisory. Separate ones can block each other.
+      security:
+        applies-to: security-updates
         patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: cron
+      cronjob: "0 14 2 * *"
+    cooldown:
+      default-days: 7  # a bad release is usually pulled within days. Security fixes don't wait
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      all:
+      updates:
+        patterns: ["*"]
+      # One PR for every open advisory. Separate ones can block each other.
+      security:
+        applies-to: security-updates
         patterns: ["*"]
