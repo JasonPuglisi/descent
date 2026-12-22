@@ -110,7 +110,7 @@ describe('searchSpotifyTrack', () => {
 });
 
 // Stands in for Spotify's token, search and artist endpoints
-function fakeSpotify({ tokenStatus = 200, searchStatus = 200, items } = {}) {
+function fakeSpotify({ tokenStatus = 200, searchStatus = 200, artistStatus = 200, items } = {}) {
   let calls = [];
   let clock = { time: 1000000 };
   let found = items ?? [{
@@ -131,7 +131,7 @@ function fakeSpotify({ tokenStatus = 200, searchStatus = 200, items } = {}) {
     if (parsed.pathname === '/v1/search')
       return reply(searchStatus, { tracks: { items: found } });
 
-    return reply(200, { id: 'taio', images: [{ url: 'https://i.scdn.co/taio' }] });
+    return reply(artistStatus, { id: 'taio', images: [{ url: 'https://i.scdn.co/taio' }] });
   };
 
   let spotify = createSpotify({ client: 'id', secret: 'secret', fetch, now: () => clock.time });
@@ -197,9 +197,17 @@ describe('createSpotify', () => {
   it('doesn\'t keep a failed search', async () => {
     let { spotify, count } = fakeSpotify({ searchStatus: 500 });
 
-    await spotify.artwork(higher);
+    assert.deepEqual(await spotify.artwork(higher), { album: '', artist: '', failed: true });
     await spotify.artwork(higher);
 
+    assert.equal(count('/v1/search'), 2);
+  });
+
+  it('keeps the album when only the artist fails, and says so', async () => {
+    let { spotify, count } = fakeSpotify({ artistStatus: 500 });
+
+    assert.deepEqual(await spotify.artwork(higher), { album: 'https://i.scdn.co/rokstarr', artist: '', failed: true });
+    await spotify.artwork(higher);
     assert.equal(count('/v1/search'), 2);
   });
 

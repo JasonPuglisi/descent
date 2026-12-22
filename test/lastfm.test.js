@@ -203,6 +203,17 @@ describe('createLastfm', () => {
     assert.equal(body.error, 16);
   });
 
+  it('reports an answer that is not an object as a temporary error', async () => {
+    for (let answer of [null, 'busy', 0]) {
+      let { lastfm, settle } = fakeLastfm({}, () => ({ status: 200, body: answer }));
+
+      let { status, body } = await settle(lastfm.recentTracks('djryan'));
+
+      assert.equal(status, 502);
+      assert.equal(body.error, 16);
+    }
+  });
+
   it('gives up on a request that runs past the timeout', async () => {
     let lastfm = createLastfm({ key, timeout: 20, fetch: (url, options) => new Promise((resolve, reject) => {
       options.signal.addEventListener('abort', () => reject(options.signal.reason));
@@ -317,7 +328,7 @@ function liveLastfm(options = {}) {
 
   let fetch = async () => {
     state.calls++;
-    let body = state.status === 200 ? recentBody(state.title) : { error: 29, message: 'Rate Limit Exceeded' };
+    let body = 'answer' in state ? state.answer : state.status === 200 ? recentBody(state.title) : { error: 29, message: 'Rate Limit Exceeded' };
     return { status: state.status, json: async () => body };
   };
 
@@ -425,6 +436,24 @@ describe('held requests', () => {
     assert.equal(state.calls, before);
   });
 
+  it('keeps polling through answers it cannot read', async () => {
+    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000 });
+    let { etag } = await lastfm.recentTracks('djryan');
+
+    let answer;
+    lastfm.recentTracks('djryan', { etag, wait: true }).then(result => { answer = result; });
+
+    // A bare null used to end the process as an unhandled rejection
+    state.answer = null;
+    await scheduler.advance(9000);
+    assert.equal(answer, undefined);
+
+    delete state.answer;
+    state.title = 'Something New';
+    await scheduler.advance(3000);
+    assert.equal(answer.body.track.title, 'Something New');
+  });
+
   it('slows the poll down when Last.fm rate limits, and recovers', async () => {
     // A hold long enough to cover the recovery, standing in for a page that
     // asks again each time its hold runs out
@@ -449,11 +478,14 @@ describe('held requests', () => {
 function detailedLastfm({ artwork, ...options } = {}) {
   let clock = { time: 1000000 };
   let scheduler = fakeScheduler(clock);
-  let state = { title: 'Higher', album: 'Rokstarr', methods: [] };
+  let state = { title: 'Higher', album: 'Rokstarr', methods: [], errors: {} };
 
   let fetch = async url => {
     let method = new URL(url).searchParams.get('method');
     state.methods.push(method);
+
+    if (state.errors[method])
+      return { status: 500, json: async () => ({ error: state.errors[method], message: 'No' }) };
 
     let body = {
       'user.getrecenttracks': () => {
@@ -564,6 +596,85 @@ describe('track details', () => {
 
     assert.equal(body.details.albumImage, '');
     assert.equal(body.details.trackScrobbles, '7');
+  });
+
+  it('tries failed parts again while the track is showing', async () => {
+    let art = { album: '', artist: '', failed: true };
+    let looked = 0;
+    let { lastfm, state, scheduler } = detailedLastfm({ artwork: async () => { looked++; return art; }, holdFor: 60 * 60 * 1000 });
+    let count = method => state.methods.filter(called => called === method).length;
+    state.errors['track.getInfo'] = 16;
+
+    let first = await lastfm.recentTracks('djryan');
+    assert.equal(first.body.details.albumImage, '');
+    assert.equal(first.body.details.trackScrobbles, '');
+    assert.equal(first.body.details.artistScrobbles, '120');
+
+    let second;
+    lastfm.recentTracks('djryan', { etag: first.etag, wait: true }).then(result => { second = result; });
+
+    // Both keep failing for a while, less and less often
+    await scheduler.advance(10 * 60 * 1000);
+    assert.equal(second, undefined);
+    assert.ok(looked > 4 && looked < 12, `looked ${looked} times`);
+
+    art = { album: 'https://i.scdn.co/back', artist: '' };
+    delete state.errors['track.getInfo'];
+    await scheduler.advance(6 * 60 * 1000);
+    assert.equal(second.body.details.albumImage, 'https://i.scdn.co/back');
+    assert.equal(second.body.details.trackScrobbles, '7');
+    assert.equal(second.body.details.loved, true);
+
+    // The part that worked was never asked for again
+    assert.equal(count('artist.getInfo'), 1);
+  });
+
+  it('keeps half of the art while the other half is tried again', async () => {
+    let answers = [{ album: 'https://i.scdn.co/album', artist: '', failed: true }, { album: '', artist: '', failed: true },
+      { album: 'https://i.scdn.co/album', artist: 'https://i.scdn.co/artist' }];
+    let { lastfm, scheduler } = detailedLastfm({ artwork: async () => answers.shift(), holdFor: 60 * 60 * 1000 });
+
+    let first = await lastfm.recentTracks('djryan');
+    assert.equal(first.body.details.albumImage, 'https://i.scdn.co/album');
+
+    let second;
+    lastfm.recentTracks('djryan', { etag: first.etag, wait: true }).then(result => { second = result; });
+    await scheduler.advance(60 * 1000);
+
+    assert.equal(answers.length, 0);
+    assert.equal(second.body.details.albumImage, 'https://i.scdn.co/album');
+    assert.equal(second.body.details.artistImage, 'https://i.scdn.co/artist');
+  });
+
+  it('doesn\'t ask again when there was nothing to find', async () => {
+    let looked = 0;
+    let { lastfm, state, scheduler } = detailedLastfm({ artwork: async () => { looked++; return { album: '', artist: '' }; }, holdFor: 60 * 60 * 1000 });
+    state.errors['artist.getInfo'] = 6;
+    state.errors['track.getInfo'] = 6;
+
+    let { etag } = await lastfm.recentTracks('djryan');
+    lastfm.recentTracks('djryan', { etag, wait: true });
+    await scheduler.advance(10 * 60 * 1000);
+
+    assert.equal(looked, 1);
+    assert.equal(state.methods.filter(method => method !== 'user.getrecenttracks').length, 2);
+  });
+
+  it('drops the retry once the track changes', async () => {
+    let titles = [];
+    let { lastfm, state, scheduler, clock } = detailedLastfm({ artwork: async track => {
+      titles.push(track.title);
+      return { album: '', artist: '', failed: track.title === 'Higher' };
+    }, holdFor: 60 * 60 * 1000 });
+
+    await lastfm.recentTracks('djryan');
+    state.title = 'Next One';
+    clock.time += 4000;
+    let { etag } = await lastfm.recentTracks('djryan');
+    lastfm.recentTracks('djryan', { etag, wait: true });
+    await scheduler.advance(10 * 60 * 1000);
+
+    assert.deepEqual(titles, ['Higher', 'Next One']);
   });
 
   it('works without an artwork lookup at all', async () => {
