@@ -6,7 +6,8 @@
 //   POST /delay   { spotify }                          slow Spotify down, up to 10 s
 //   GET  /calls                                       upstream calls so far
 //   GET  /hue                                         Hue requests so far, with the credentials they carried
-//   POST /hue         { failure, times }                  fail Hue resource calls with 401 or 403
+//   POST /hue         { failure, times }                  fail Hue resource calls with 401 or 403,
+//                                                     and forget the Hue requests so far
 
 import { createServer } from 'node:http';
 import { deflateSync } from 'node:zlib';
@@ -189,9 +190,10 @@ createServer((req, res) => {
 
     if (req.url === '/track')
       Object.assign(state.track, fields);
-    else if (req.url === '/hue' && req.method === 'POST')
+    else if (req.url === '/hue' && req.method === 'POST') {
       state.hueFailure = { status: Number(fields.failure) || 0, times: Math.min(Number(fields.times) || 0, 100) };
-    else if (req.url === '/delay')
+      state.hue = [];
+    } else if (req.url === '/delay')
       state.spotifyDelay = Math.min(Math.max(Number(fields.spotify) || 0, 0), 10000);
 
     res.setHeader('Content-Type', 'application/json');

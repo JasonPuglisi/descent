@@ -118,8 +118,68 @@ test('the Hue page loads without an account connected', async ({ page }) => {
   await page.goto('/app/hue');
 
   await expect(page.locator('#connect')).toBeVisible();
-  await expect(page.locator('.appAuth')).toHaveAttribute('href', /api\.meethue\.com/);
+  await expect(page.locator('.appAuth')).toHaveAttribute('href', '/app/hue/connect');
   expect(errors).toEqual([]);
+});
+
+// The state Hue would hand back, from the redirect that sends people there
+async function startHueConnect(page) {
+  let response = await page.request.get('/app/hue/connect', { maxRedirects: 0 });
+  let location = new URL(response.headers().location);
+
+  expect(location.origin + location.pathname).toBe('https://api.meethue.com/v2/oauth2/authorize');
+  expect(location.searchParams.get('response_type')).toBe('code');
+
+  return location.searchParams.get('state');
+}
+
+test('connecting a Hue account lists its rooms', async ({ page, context }) => {
+  let state = await startHueConnect(page);
+  let cookie = (await context.cookies()).find(({ name }) => name === 'hueState');
+  expect(cookie).toMatchObject({ value: state, httpOnly: true, secure: true, sameSite: 'Lax' });
+
+  await page.goto(`/app/hue/authorize?code=good-code&state=${state}`);
+
+  await expect(page).toHaveURL('/app/hue');
+  await expect(page.locator('#select-groups-rooms button', { hasText: 'Living Room' })).toBeVisible();
+  expect((await context.cookies()).map(({ name }) => name)).not.toContain('hueState');
+});
+
+test('Hue tokens only come from a connection this browser started', async ({ page, context }) => {
+  let hueCookies = async () => (await context.cookies()).filter(({ name }) => /^hue(?!State)/.test(name));
+  let authorize = params => page.request.get(`/app/hue/authorize?${new URLSearchParams(params)}`);
+
+  // No attempt under way, then one with the state missing or wrong
+  await authorize({ code: 'good-code', state: 'made-up' });
+  await startHueConnect(page);
+  await authorize({ code: 'good-code' });
+  await startHueConnect(page);
+  await authorize({ code: 'good-code', state: 'made-up' });
+  expect(await hueCookies()).toEqual([]);
+
+  // Tokens in the query string or the body, even alongside a good state
+  let tokens = { refreshToken: 'refresh-1', hueRefreshToken: 'refresh-1', username: 'bridge-key', hueUsername: 'bridge-key' };
+  await authorize({ ...tokens, state: await startHueConnect(page) });
+  let response = await page.request.post('/app/hue/authorize', { form: tokens });
+  expect(await response.json()).toEqual({ success: false });
+  expect(await hueCookies()).toEqual([]);
+});
+
+test('old /now addresses lead to the same display', async ({ request }) => {
+  let get = path => request.get(path, { maxRedirects: 0 });
+  let location = async path => (await get(path)).headers().location;
+
+  expect(await location('/now')).toBe('/');
+  expect(await location('/now/')).toBe('/');
+  expect(await location('/now/djryan')).toBe('/djryan');
+
+  // Never to another site
+  expect((await get('/now//example.com/x')).status()).toBe(404);
+  expect(await location('/now/%2Fexample.com')).toBe('/%2Fexample.com');
+  expect(await location('/now/%5Cexample.com')).toBe('/%5Cexample.com');
+
+  // Names that only start with "now" are displays of their own
+  expect((await get('/nowhere')).status()).toBe(200);
 });
 
 // Cookies the way pages before 2.13.2 left them: readable by the page, but
@@ -176,10 +236,11 @@ test('lights follow the art once Hue is on', async ({ page, request }) => {
   await page.goto('/djryan');
   await expect(page.locator('.hueIndicator')).toHaveText('on');
 
-  await expect.poll(async () => (await hueRequests(request))
-    .filter(call => call.method === 'put' && call.path.endsWith('/light/light-1')).length).toBeGreaterThan(0);
+  let lightRequests = async () => (await hueRequests(request))
+    .filter(call => call.method === 'put' && call.path.endsWith('/light/light-1'));
+  await expect.poll(async () => (await lightRequests()).length).toBeGreaterThan(0);
 
-  let put = (await hueRequests(request)).filter(call => call.method === 'put').at(-1);
+  let put = (await lightRequests()).at(-1);
   expect(put).toMatchObject({ authorization: 'Bearer access-2', key: 'bridge-key' });
   expect(JSON.parse(put.body).color.xy.x).toBeGreaterThan(0);
   expect(errors).toEqual([]);

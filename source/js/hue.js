@@ -31,15 +31,7 @@ async function loadAuthorization() {
     // Connecting again issues new tokens and registers a new bridge key.
     show('#connect');
     show('#connect-again', rooms !== undefined);
-    authorizeApplication();
   }
-}
-
-function authorizeApplication() {
-  let clientId = document.querySelector('[data-hue-client-id]').dataset.hueClientId;
-  let params = new URLSearchParams({ 'client_id': clientId, 'response_type': 'code' });
-
-  document.querySelector('.appAuth').setAttribute('href', `https://api.meethue.com/v2/oauth2/authorize?${params}`);
 }
 
 // The rooms, or the error when Hue won't list them. An expired access token

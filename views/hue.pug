@@ -6,7 +6,7 @@ block otherStylesheets
 block content
   .container
     h1= title
-    div(data-hue-client-id=hueClientId)
+    div
       ol
         li.hueStep#loading(role='status')
           h2
@@ -15,7 +15,7 @@ block content
         li.hide.hueStep#connect
           p.hide#connect-again Hue didn't accept the saved connection, so it needs connecting again.
           h2
-            a.appAuth Click here
+            a.appAuth(href='/app/hue/connect') Click here
             |  to connect your Hue account.
         li.hide.hueStep#hue-step-rooms
           h2#heading-rooms Select one or more rooms to control.
