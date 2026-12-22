@@ -1,0 +1,16 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "descent",
+      "runtimeExecutable": "env",
+      "runtimeArgs": [
+        "DESCENT_PORT=3010",
+        "node",
+        "--env-file=.env",
+        "server.js"
+      ],
+      "port": 3010
+    }
+  ]
+}

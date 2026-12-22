@@ -30,8 +30,7 @@ export default [
     }
   },
   {
-    // Browser modules. Color Thief and chroma.js still load as classic scripts
-    // from the CDN, so the files that use them declare those globals.
+    // Browser modules
     files: ['source/js/**/*.js'],
     languageOptions: {
       ecmaVersion: 2022,
