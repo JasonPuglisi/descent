@@ -19,7 +19,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       NUMBER: ${{ github.event.pull_request.number }}
-      NAMES: ${{ steps.meta.outputs.dependency-names }}
     steps:
       - id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
@@ -41,6 +40,8 @@ jobs:
           steps.meta.outputs.package-ecosystem != 'github_actions' &&
           (contains(steps.meta.outputs.updated-dependencies-json, ':production') ||
           contains(steps.meta.outputs.updated-dependencies-json, 'indirect'))
+        env:
+          NAMES: ${{ steps.meta.outputs.dependency-names }}
         run: |
           title="Release the security fix from #$NUMBER"
           if [ -z "$(gh issue list --state all --search "in:title \"$title\"" --json number --jq '.[].number')" ]; then
