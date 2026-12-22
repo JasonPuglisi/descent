@@ -39,6 +39,7 @@ keys, and pass in what it depends on, as `lib/spotify.js` does.
 
 **Merging to `main` deploys to production.** There is no staging. The deploy waits for the `build` and `smoke` jobs,
 and then `scripts/check-deploy.js` checks the live site. If only that step fails, the new version is already out.
+Cloudflare usually blocks that check on GitHub, which shows as a warning, so also run it yourself after a release.
 
 Bump `version` in `package.json` only when a PR changes what runs: patch for fixes and runtime dependencies, minor for
 features, major for breaking cookies, stored settings or self-hosting. Tests, docs, CI and dev dependencies get no bump.

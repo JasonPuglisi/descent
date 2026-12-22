@@ -3,6 +3,11 @@
 // playing page loads, and so does the script it points to. The deploy workflow
 // runs this last, since gcloud finishing says nothing about the site.
 //
+// Cloudflare's Bot Fight Mode challenges GitHub's machines and takes no
+// exceptions, so there the check usually can't see the site at all. That says
+// nothing about the deploy, so it ends in a warning rather than a failure. Run
+// it from another machine for a real answer.
+//
 //   SITE      defaults to https://descent.live
 //   VERSION   defaults to the one in package.json
 
@@ -14,8 +19,12 @@ let retryEvery = 10 * 1000;
 
 let userAgent = 'Descent deploy check (+https://github.com/JasonPuglisi/descent)';
 
+// Cloudflare answered instead of the site
+export class BlockedError extends Error {}
+
 // Runs every check until they all pass, and throws the last failure if that
-// takes too long. They all start over each time, because the old instance can
+// takes too long. Being blocked won't change by waiting, so that's thrown
+// straight away. They all start over each time, because the old instance can
 // still answer one request after the new one has answered another.
 export async function checkDeploy({ site, version, fetch = globalThis.fetch, now = Date.now,
   sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = console.info }) {
@@ -26,7 +35,7 @@ export async function checkDeploy({ site, version, fetch = globalThis.fetch, now
       await checkOnce({ site, version, fetch });
       return;
     } catch (e) {
-      if (now() + retryEvery > deadline)
+      if (e instanceof BlockedError || now() + retryEvery > deadline)
         throw e;
 
       log(`Not yet: ${e.message}`);
@@ -65,6 +74,10 @@ async function load(fetch, url, type = '') {
     throw new Error(`${url} didn't answer: ${e.message}`, { cause: e });
   }
 
+  // On every challenge page, and never on anything from the site itself
+  if (response.headers.get('cf-mitigated') === 'challenge')
+    throw new BlockedError(`Cloudflare challenged the request for ${url}`);
+
   let body = await response.text();
 
   if (response.status !== 200)
@@ -87,6 +100,12 @@ async function main() {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   main().catch(e => {
+    if (e instanceof BlockedError) {
+      // GitHub shows this on the run's summary page
+      console.warn(`::warning title=Live site not checked::${e.message}. Run "node scripts/check-deploy.js" from another machine.`);
+      return;
+    }
+
     console.error(`The deploy didn't check out: ${e.message}`);
     process.exitCode = 1;
   });
