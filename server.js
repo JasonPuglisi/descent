@@ -87,9 +87,12 @@ let lastfm = createLastfm({
   artwork: spotify.artwork
 });
 
-app.get('/now{*splat}', (req, res) => {
-  let path = req.originalUrl.substring(4);
-  res.redirect(path ? path : '/');
+// Displays used to live at /now/<user>, and old bookmarks still point there.
+// The name is one encoded path segment, so this only leads within the site.
+app.get('/now{/:user}', (req, res) => {
+  let user = req.params.user;
+
+  res.redirect(user ? `/${encodeURIComponent(user)}` : '/');
 });
 
 app.get('/', (req, res) => {
@@ -314,23 +317,41 @@ function loadPollIntervals() {
 app.get('/app/hue', (req, res) => {
   let title = 'Descent Hue Setup';
 
-  res.render('hue', { title, hueClientId: process.env.HUE_CLIENT });
+  res.render('hue', { title });
+});
+
+// Connecting starts here, so each attempt gets a random state that Hue hands
+// back with the code. The cookie ties it to the browser that started. Lax
+// because coming back from Hue is a navigation from another site, which Strict
+// would leave the cookie off.
+let hueStateCookie = { path: '/app/hue', secure: true, httpOnly: true, sameSite: 'lax' };
+
+app.get('/app/hue/connect', (req, res) => {
+  let state = randomBytes(16).toString('hex');
+  let params = new URLSearchParams({ 'client_id': process.env.HUE_CLIENT || '', 'response_type': 'code', state });
+
+  res.cookie('hueState', state, { ...hueStateCookie, maxAge: 15 * 60 * 1000 });
+  res.set('Cache-Control', 'no-store');
+  res.redirect(`https://api.meethue.com/v2/oauth2/authorize?${params}`);
 });
 
 // Hue sends people back here with an authorization code after they approve
-// Descent. Pages from before 2.12.1 also refresh tokens through this route,
-// with the refresh token in the query string, so that still works until they
-// reload.
+// Descent
 app.get('/app/hue/authorize', async (req, res) => {
-  await authorizeHue(res, queryString(req.query.code, 512), queryString(req.query.refreshToken, 512),
-    queryString(req.query.username, 128));
+  let state = queryString(req.query.state, 64);
+  let expected = readCookies(req.headers.cookie).hueState;
+
+  res.clearCookie('hueState', hueStateCookie);
+
+  if (state && state === expected)
+    await authorizeHue(res, queryString(req.query.code, 512));
+  else
+    console.warn('Error authenticating with Hue: Missing or wrong state');
 
   res.redirect('/app/hue');
 });
 
-// Refreshing uses the refresh token from its cookie. Pages from before 2.13.2
-// can read their tokens and post them instead, so the body still counts when
-// there's no cookie.
+// Refreshing uses the refresh token from its cookie
 app.post('/app/hue/authorize', async (req, res) => {
   let { refreshToken, username } = hueCredentials(req);
   let success = await authorizeHue(res, undefined, refreshToken, username);
@@ -370,11 +391,11 @@ async function authorizeHue(res, code, refreshToken, username) {
   return true;
 }
 
-// Cookies first. The body is what pages from before 2.13.2 send, which only
-// matters for someone whose cookies haven't been reissued as httpOnly yet.
+// Only ever from cookies. Pages from before 2.13.2 also put these in the body,
+// but they read them from the same cookies, so nothing is lost by ignoring it.
 function hueCredentials(req) {
   let cookies = readCookies(req.headers.cookie);
-  let pick = (name, maxLength) => queryString(cookies[name], maxLength) || queryString(req.body[name], maxLength);
+  let pick = (name, maxLength) => queryString(cookies[name], maxLength);
 
   return {
     accessToken: pick('hueAccessToken', 512),
