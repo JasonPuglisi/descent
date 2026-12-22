@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { checkDeploy } from '../scripts/check-deploy.js';
+import { BlockedError, checkDeploy } from '../scripts/check-deploy.js';
 
 // A site serving one version, with a clock that only moves while waiting
 function fakeSite(replies = {}) {
@@ -16,7 +16,7 @@ function fakeSite(replies = {}) {
       [script]: { body: 'import "./utility/general.js";', type: 'text/javascript' }
     }[pathname] || { status: 404 };
 
-    return new Response(reply.body || '', { status: reply.status || 200, headers: { 'Content-Type': reply.type || 'text/html' } });
+    return new Response(reply.body || '', { status: reply.status || 200, headers: { 'Content-Type': reply.type || 'text/html', ...reply.headers } });
   };
 
   let run = () => checkDeploy({
@@ -53,6 +53,21 @@ describe('checkDeploy', () => {
 
     await assert.rejects(run(), /serving 1\.0\.0, not 1\.1\.0/);
     assert.ok(state.time <= 5 * 60 * 1000);
+  });
+
+  it('stops straight away when Cloudflare blocks it', async () => {
+    let challenge = { status: 403, headers: { 'cf-mitigated': 'challenge' } };
+
+    for (let path of ['/app/poll/interval', '/djryan']) {
+      let { state, run } = fakeSite({ [path]: challenge });
+
+      await assert.rejects(run(), BlockedError);
+      assert.equal(state.waits, 0);
+    }
+  });
+
+  it('treats any other 403 as a failure', async () => {
+    await assert.rejects(fakeSite({ '/djryan': { status: 403 } }).run(), e => !(e instanceof BlockedError) && /answered 403/.test(e.message));
   });
 
   it('fails when a part of the site does', async () => {
