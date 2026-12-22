@@ -3,6 +3,10 @@ import { cookieEnabled, cookieExists, getCookie } from './cookies.js';
 import { postForm } from './request.js';
 import { resources } from './state.js';
 
+// How long the cookies from a refresh may take to show up, and how often to look
+let cookieWait = 2000;
+let cookieCheck = 25;
+
 export function getHueColors() {
   // Convert each color to a point the lights can actually reproduce
   let colors = resources.colors.regular;
@@ -96,5 +100,14 @@ export async function refreshHueToken() {
 
   let result = await postForm('/app/hue/authorize', {}, 10000);
 
-  return Boolean(result && result.success) && hueAuthorized();
+  if (!result || !result.success)
+    return false;
+
+  // WebKit on Linux can show the page new cookies a few milliseconds after the
+  // answer that set them. Checking too early left lights off until the next
+  // reload.
+  for (let waited = 0; !hueAuthorized() && waited < cookieWait; waited += cookieCheck)
+    await new Promise(resolve => setTimeout(resolve, cookieCheck));
+
+  return hueAuthorized();
 }

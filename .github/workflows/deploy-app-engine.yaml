@@ -118,3 +118,7 @@ jobs:
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           REPOSITORY: projects/${{ vars.GCP_PROJECT_ID }}/locations/us-west2/repositories/gae-standard
         run: node scripts/clean-registry.js
+      # Last, so the cleanup still runs when this fails. By then the deploy is
+      # already live, so a failure means someone should look at the site.
+      - name: Check the live site
+        run: node scripts/check-deploy.js

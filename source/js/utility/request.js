@@ -7,8 +7,8 @@ export async function getJson(url, timeout = 2000) {
 }
 
 // Posts as a form, which is what the server's urlencoded parser expects
-export async function postForm(url, fields, timeout = 2000) {
-  return requestJson(url, { 'method': 'post', 'body': new URLSearchParams(fields) }, timeout);
+export async function postForm(url, fields, timeout = 2000, options = {}) {
+  return requestJson(url, { ...options, 'method': 'post', 'body': new URLSearchParams(fields) }, timeout);
 }
 
 async function requestJson(url, options, timeout) {

@@ -43,7 +43,7 @@ Only the Last.fm key is required. Everything else turns on a feature.
 
 Set the background, weather, and clock at
 [`/app/config`](https://descent.live/app/config). They're saved in cookies, so
-each browser has its own.
+each browser has its own, and last until it hasn't opened Descent for 400 days.
 
 To set up a browser without clicking through that page, send the same settings
 as a POST request to `/app/config/set`:
@@ -58,7 +58,10 @@ as a POST request to `/app/config/set`:
 | `units` | `imperial` (default), `metric` |
 | `24hr`, `weekday`, `seconds` | `true`, `false` |
 | `weatherOn`, `datetimeOn`, `extendedOn` | `true`, `false` |
+| `hueEnabled`, `shuffle` | `true`, `false`. Light control, and whether to shuffle the colors. |
 | `lastUser` | The Last.fm username to open |
+
+Browsers can't send this from a page on another site.
 
 ### Philips Hue
 

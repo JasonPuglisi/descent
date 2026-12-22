@@ -24,6 +24,20 @@ describe('normalizeName', () => {
     assert.equal(normalizeName('AC/DC'), 'acdc');
     assert.equal(normalizeName('  The Beatles! '), 'thebeatles');
   });
+
+  it('folds accents and full-width letters', () => {
+    assert.equal(normalizeName('Beyoncé'), 'beyonce');
+    assert.equal(normalizeName('Sigur Ro\u0301s'), normalizeName('Sigur Rós'));
+    assert.equal(normalizeName('ＹＯＡＳＯＢＩ'), 'yoasobi');
+  });
+
+  it('keeps letters from every script', () => {
+    assert.equal(normalizeName('米津玄師'), '米津玄師');
+    assert.equal(normalizeName('Кино'), 'кино');
+    assert.equal(normalizeName('아이유'), '아이유');
+    assert.notEqual(normalizeName('が'), normalizeName('か'));
+    assert.notEqual(normalizeName('की'), normalizeName('का'));
+  });
 });
 
 describe('matchTrack', () => {
@@ -49,6 +63,28 @@ describe('matchTrack', () => {
     let short = [track('Song', ['M'], 'Album')];
 
     assert.equal(matchTrack(short, 'Eminem', ''), undefined);
+  });
+
+  it('matches a short artist name that is the whole credit', () => {
+    let u2 = [track('One', ['Mary J. Blige'], 'The Breakthrough'), track('One', ['U2'], 'Achtung Baby')];
+
+    assert.equal(matchTrack(u2, 'U2', ''), u2[1]);
+  });
+
+  it('matches Japanese, Cyrillic and Korean names, and tells them apart', () => {
+    let others = [track('Lemon', ['米津玄師'], 'STRAY SHEEP'), track('Lemon', ['Кино'], 'Группа крови'),
+      track('Lemon', ['아이유'], '좋은 날'), track('Lemon', ['아이유'], '밤편지')];
+
+    assert.equal(matchTrack(others, '米津玄師', ''), others[0]);
+    assert.equal(matchTrack(others, 'Кино', ''), others[1]);
+    assert.equal(matchTrack(others, '아이유', '밤편지'), others[3]);
+    assert.equal(matchTrack(others, '嵐', ''), undefined);
+  });
+
+  it('never matches names that are only symbols', () => {
+    let symbols = [track('Song', ['!!!'], '()')];
+
+    assert.equal(matchTrack(symbols, '???', '()'), undefined);
   });
 });
 
@@ -110,7 +146,7 @@ describe('searchSpotifyTrack', () => {
 });
 
 // Stands in for Spotify's token, search and artist endpoints
-function fakeSpotify({ tokenStatus = 200, searchStatus = 200, items } = {}) {
+function fakeSpotify({ tokenStatus = 200, searchStatus = 200, artistStatus = 200, items } = {}) {
   let calls = [];
   let clock = { time: 1000000 };
   let found = items ?? [{
@@ -131,7 +167,7 @@ function fakeSpotify({ tokenStatus = 200, searchStatus = 200, items } = {}) {
     if (parsed.pathname === '/v1/search')
       return reply(searchStatus, { tracks: { items: found } });
 
-    return reply(200, { id: 'taio', images: [{ url: 'https://i.scdn.co/taio' }] });
+    return reply(artistStatus, { id: 'taio', images: [{ url: 'https://i.scdn.co/taio' }] });
   };
 
   let spotify = createSpotify({ client: 'id', secret: 'secret', fetch, now: () => clock.time });
@@ -197,9 +233,17 @@ describe('createSpotify', () => {
   it('doesn\'t keep a failed search', async () => {
     let { spotify, count } = fakeSpotify({ searchStatus: 500 });
 
-    await spotify.artwork(higher);
+    assert.deepEqual(await spotify.artwork(higher), { album: '', artist: '', failed: true });
     await spotify.artwork(higher);
 
+    assert.equal(count('/v1/search'), 2);
+  });
+
+  it('keeps the album when only the artist fails, and says so', async () => {
+    let { spotify, count } = fakeSpotify({ artistStatus: 500 });
+
+    assert.deepEqual(await spotify.artwork(higher), { album: 'https://i.scdn.co/rokstarr', artist: '', failed: true });
+    await spotify.artwork(higher);
     assert.equal(count('/v1/search'), 2);
   });
 

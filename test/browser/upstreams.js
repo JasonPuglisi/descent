@@ -3,6 +3,7 @@
 // keys or network. A small control server lets the test change what's playing.
 //
 //   POST /track   { title, artist, album, playing }   change the track
+//   POST /outage  { lastfm }                          have Last.fm answer with an error page, or not
 //   POST /delay   { spotify }                          slow Spotify down, up to 10 s
 //   GET  /calls                                       upstream calls so far
 //   GET  /hue                                         Hue requests so far, with the credentials they carried
@@ -14,6 +15,7 @@ import { deflateSync } from 'node:zlib';
 
 let state = {
   track: { artist: 'Taio Cruz', title: 'Higher', album: 'Rokstarr', playing: true },
+  lastfmDown: false,
   spotifyDelay: 0,
   calls: [],
   hue: [],
@@ -69,6 +71,9 @@ function json(body, status = 200) {
 function lastfm(url) {
   let method = url.searchParams.get('method');
   let { track } = state;
+
+  if (state.lastfmDown)
+    return new Response('<h1>Service Unavailable</h1>', { status: 503 });
 
   if (method === 'user.getrecenttracks') {
     return json({
@@ -190,6 +195,8 @@ createServer((req, res) => {
 
     if (req.url === '/track')
       Object.assign(state.track, fields);
+    else if (req.url === '/outage')
+      state.lastfmDown = Boolean(fields.lastfm);
     else if (req.url === '/hue' && req.method === 'POST') {
       state.hueFailure = { status: Number(fields.failure) || 0, times: Math.min(Number(fields.times) || 0, 100) };
       state.hue = [];

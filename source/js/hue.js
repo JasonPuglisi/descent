@@ -1,7 +1,8 @@
-import { cookieEnabled, getCookie, removeCookie, setCookie } from './utility/cookies.js';
+import { cookieEnabled, getCookie } from './utility/cookies.js';
 import { hide, setPressed, show } from './utility/general.js';
 import { hueAuthorized, hueRefreshable, refreshHueToken } from './utility/hue.js';
 import { postForm } from './utility/request.js';
+import { saveSettings } from './utility/settings.js';
 
 let roomPrefix = 'select-group-rooms-';
 
@@ -79,11 +80,10 @@ function saveRooms() {
 
   if (selected.length) {
     show('#hue-step-done');
-    setCookie('hueRooms', selected.join(','));
+    saveSettings({ 'hueRooms': selected.join(',') });
   } else {
     hide('#hue-step-done');
-    removeCookie('hueRooms');
-    removeCookie('hueEnabled');
+    saveSettings({ 'hueRooms': '', 'hueEnabled': false });
   }
 }
 
@@ -110,7 +110,7 @@ function processOptions() {
     element.addEventListener('click', () => {
       selected = !selected;
       setPressed(element, selected);
-      setCookie(option, selected);
+      saveSettings({ [option]: selected });
     });
   }
 }

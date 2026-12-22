@@ -23,6 +23,7 @@ export function getCookie(name) {
   return undefined;
 }
 
+// Settings go through settings.js, which has the server set them too
 export function setCookie(name, value) {
   let expires = new Date(Date.now() + tenYears).toUTCString();
 
@@ -39,8 +40,4 @@ export function cookieExists(name) {
 
 export function cookieEnabled(name) {
   return getCookie(name) === 'true';
-}
-
-export function toggleCookie(name) {
-  setCookie(name, cookieEnabled(name) ? 'false' : 'true');
 }

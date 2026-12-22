@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fakePort } from '../../playwright.config.js';
+import { fakePort, port } from '../../playwright.config.js';
 
 let fake = `http://127.0.0.1:${fakePort}`;
 
@@ -33,6 +33,7 @@ async function expectFonts(page, fonts) {
 test.beforeEach(async ({ request }) => {
   await setTrack(request, { artist: 'Taio Cruz', title: 'Higher', album: 'Rokstarr', playing: true });
   await request.post(`${fake}/hue`, { data: { failure: 0, times: 0 } });
+  await request.post(`${fake}/outage`, { data: { lastfm: false } });
 });
 
 test('the landing page offers a user to try', async ({ page }) => {
@@ -77,6 +78,58 @@ test('a track change reaches an open page within a few seconds', async ({ page, 
   await expect(page.locator('.music .title')).toHaveText('Dynamite', { timeout: 6000 });
 });
 
+test('the last track stays up through a Last.fm outage, then updates resume', async ({ page, request }) => {
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  await request.post(`${fake}/outage`, { data: { lastfm: true } });
+  await setTrack(request, { title: 'Dynamite' });
+
+  // Long enough for a couple of polls to fail
+  await page.waitForTimeout(7000);
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  await request.post(`${fake}/outage`, { data: { lastfm: false } });
+  await expect(page.locator('.music .title')).toHaveText('Dynamite');
+});
+
+// Skips the page's clock ahead until something is true, since each timer is
+// only set once the request before it has finished
+async function skipUntil(page, step, check) {
+  await expect(async () => {
+    await page.clock.fastForward(step);
+    await check({ timeout: 500 });
+  }).toPass({ timeout: 15000 });
+}
+
+test('a new version reloads the page only once it loads', async ({ page }) => {
+  let version = '0.0.0-next';
+  let down = true;
+  let asked = 0;
+  let loads = 0;
+
+  await page.route('**/app/poll/interval', route => route.fulfill({ json: { version } }));
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  page.on('load', () => loads++);
+  await page.route(url => url.pathname === '/djryan', route => {
+    asked++;
+    return down ? route.fulfill({ status: 503, body: 'Unavailable' }) : route.continue();
+  });
+
+  // It asks more than once, and stays on the working page
+  await skipUntil(page, 60000, async () => expect(asked).toBeGreaterThan(1));
+  expect(loads).toBe(0);
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  version = await page.locator('.pageData').getAttribute('data-version');
+  down = false;
+  await skipUntil(page, 60000, async () => expect(loads).toBe(1));
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+});
+
 test('the page goes idle when nothing is playing', async ({ page, request }) => {
   await page.goto('/djryan');
   await expect(page.locator('.music .title')).toHaveText('Higher');
@@ -99,6 +152,80 @@ test('shortcuts toggle parts of the display', async ({ page }) => {
   await expect(page.locator('.weather')).toBeVisible();
 });
 
+test('weather hides once it is an hour old, and comes back', async ({ page }) => {
+  let down = false;
+  let failures = 0;
+  await page.route('**/app/weather', route => {
+    if (!down)
+      return route.continue();
+
+    failures++;
+    return route.fulfill({ json: { success: false } });
+  });
+
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.weather')).toBeVisible();
+
+  // Forty minutes of failures isn't long enough
+  down = true;
+  await page.clock.fastForward(40 * 60 * 1000);
+  await expect.poll(() => failures).toBeGreaterThan(0);
+  await expect(page.locator('.weather')).toBeVisible();
+
+  await skipUntil(page, 5 * 60 * 1000, options => expect(page.locator('.weather')).toBeHidden(options));
+
+  // The shortcut doesn't bring the old reading back
+  await page.keyboard.press('w');
+  await page.waitForTimeout(200);
+  await expect(page.locator('.weather')).toBeHidden();
+
+  down = false;
+  await skipUntil(page, 5 * 60 * 1000, options => expect(page.locator('.weather')).toBeVisible(options));
+});
+
+// Stands in for the browser's own location lookup, failing with each code in
+// turn before it works
+async function failLocation(page, codes) {
+  await page.addInitScript(`
+    window.locationsAsked = 0;
+    navigator.geolocation.getCurrentPosition = (success, failure) => {
+      let code = ${JSON.stringify(codes)}[window.locationsAsked++];
+
+      if (code)
+        failure({ code });
+      else
+        success({ coords: { latitude: 40.7128, longitude: -74.006 } });
+    };
+  `);
+}
+
+test('weather keeps asking for a location that is not ready yet', async ({ page }) => {
+  await failLocation(page, [2, 3]);
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+  await expect(page.locator('.weather')).toBeHidden();
+
+  await skipUntil(page, 60000, options => expect(page.locator('.weather')).toBeVisible(options));
+  expect(await page.evaluate('window.locationsAsked')).toBe(3);
+});
+
+test('weather does not ask again after being refused a location', async ({ page }) => {
+  await failLocation(page, [1]);
+  await page.clock.install();
+  await page.goto('/djryan');
+  await expect(page.locator('.music .title')).toHaveText('Higher');
+
+  for (let i = 0; i < 3; i++) {
+    await page.clock.fastForward(20 * 60 * 1000);
+    await page.waitForTimeout(100);
+  }
+
+  expect(await page.evaluate('window.locationsAsked')).toBe(1);
+  await expect(page.locator('.weather')).toBeHidden();
+});
+
 test('settings save to cookies', async ({ page, context }) => {
   let errors = watchErrors(page);
 
@@ -107,9 +234,97 @@ test('settings save to cookies', async ({ page, context }) => {
   await expect(page.locator('#bg-album')).toHaveClass(/selected/);
   await expect(page.locator('#bg-artist')).not.toHaveClass(/selected/);
 
+  // The page writes it at once, and the next test covers the server's part
+  expect(await page.evaluate('document.cookie')).toContain('background=album');
   let cookies = await context.cookies();
   expect(cookies.find(cookie => cookie.name === 'background')?.value).toBe('album');
   expect(errors).toEqual([]);
+});
+
+function isSave(response) {
+  return response.url().endsWith('/app/config/set');
+}
+
+// Which cookies a response sets for as long as browsers allow. Playwright's
+// WebKit splits the header at the comma in each date, so drop what's left over.
+async function longCookies(response) {
+  return (await response.headerValues('set-cookie'))
+    .filter(cookie => cookie.includes('; Max-Age=34560000; Path=/;'))
+    .map(cookie => cookie.split(';')[0]);
+}
+
+test('the server sets the cookie for each setting', async ({ page }) => {
+  await page.goto('/app/config');
+
+  let saved = page.waitForResponse(isSave);
+  await page.locator('#units-metric').click();
+  let response = await saved;
+
+  expect(response.status()).toBe(200);
+  expect(await longCookies(response)).toEqual(['units=metric']);
+});
+
+test('quick changes end on the last one, even when saving is slow or fails', async ({ page, context }) => {
+  let saves = [];
+  await page.route('**/app/config/set', async route => {
+    saves.push(route.request().postData());
+
+    // The first is slow, and the second never gets there
+    if (saves.length === 2)
+      return route.abort();
+
+    if (saves.length === 1)
+      await new Promise(resolve => setTimeout(resolve, 500));
+
+    return route.continue();
+  });
+
+  await page.clock.install();
+  await page.goto('/app/config');
+  let weekday = page.locator('#datetime-weekday');
+  let value = async () => (await context.cookies()).find(({ name }) => name === 'weekday')?.value;
+
+  await weekday.click();
+  await weekday.click();
+  expect(await value()).toBe('false');
+
+  await expect.poll(() => saves.length).toBe(2);
+  await expect.poll(value).toBe('false');
+
+  await skipUntil(page, 5000, async () => expect(saves).toEqual(['weekday=true', 'weekday=false', 'weekday=false']));
+  await expect.poll(value).toBe('false');
+});
+
+test('opening a page renews its settings', async ({ page, request }) => {
+  await page.goto('/app/config');
+  await page.evaluate('document.cookie = \'units=metric; path=/; secure\'');
+  await page.evaluate('document.cookie = \'unknown=1; path=/; secure\'');
+
+  for (let path of ['/', '/djryan', '/app/config', '/app/hue']) {
+    let response = await page.goto(path);
+    let cookies = await longCookies(response);
+    expect(cookies, path).toContain('units=metric');
+    expect(cookies, path).not.toContain('unknown=1');
+  }
+
+  expect((await request.get('/app/config')).headers()['set-cookie']).toBeUndefined();
+});
+
+test('settings can be posted as a form, but not from another site', async ({ request }) => {
+  let post = headers => request.post('/app/config/set', { form: { units: 'metric', lastUser: 'djryan' }, headers, maxRedirects: 0 });
+
+  for (let headers of [{}, { 'Sec-Fetch-Site': 'same-origin' }, { 'Origin': 'https://localhost:' + port }]) {
+    let response = await post(headers);
+    expect(response.status()).toBe(302);
+    expect(response.headers().location).toBe('/djryan');
+    expect(response.headers()['set-cookie']).toContain('units=metric');
+  }
+
+  for (let headers of [{ 'Sec-Fetch-Site': 'cross-site' }, { 'Origin': 'https://example.com' }, { 'Origin': 'null' }]) {
+    let response = await post(headers);
+    expect(response.status()).toBe(403);
+    expect(response.headers()['set-cookie']).toBeUndefined();
+  }
 });
 
 test('the Hue page loads without an account connected', async ({ page }) => {
@@ -244,6 +459,35 @@ test('lights follow the art once Hue is on', async ({ page, request }) => {
   expect(put).toMatchObject({ authorization: 'Bearer access-2', key: 'bridge-key' });
   expect(JSON.parse(put.body).color.xy.x).toBeGreaterThan(0);
   expect(errors).toEqual([]);
+});
+
+// WebKit on Linux shows the page new cookies a few milliseconds after the
+// answer that set them. This stretches that out so it happens every time.
+test('lights come on when the new Hue cookies show up late', async ({ page }) => {
+  await addOldHueCookies(page, { hueRooms: 'room-1', hueEnabled: 'true' });
+  await page.addInitScript(`
+    let { get, set } = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    let showAt = Infinity;
+    let realFetch = window.fetch;
+
+    window.fetch = async (url, options) => {
+      let response = await realFetch(url, options);
+
+      if (url === '/app/hue/authorize')
+        showAt = performance.now() + 200;
+
+      return response;
+    };
+
+    Object.defineProperty(document, 'cookie', {
+      get: () => get.call(document).split('; ')
+        .filter(cookie => performance.now() >= showAt || !/^hue(Access|Linked)=/.test(cookie)).join('; '),
+      set: value => set.call(document, value)
+    });
+  `);
+
+  await page.goto('/djryan');
+  await expect(page.locator('.hueIndicator')).toHaveText('on');
 });
 
 test('the Hue page asks to connect again when Hue rejects the saved bridge key', async ({ page, request }) => {

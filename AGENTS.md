@@ -37,7 +37,8 @@ keys, and pass in what it depends on, as `lib/spotify.js` does.
 
 ## Releasing
 
-**Merging to `main` deploys to production.** There is no staging. The deploy waits for the `build` and `smoke` jobs.
+**Merging to `main` deploys to production.** There is no staging. The deploy waits for the `build` and `smoke` jobs,
+and then `scripts/check-deploy.js` checks the live site. If only that step fails, the new version is already out.
 
 Bump `version` in `package.json` only when a PR changes what runs: patch for fixes and runtime dependencies, minor for
 features, major for breaking cookies, stored settings or self-hosting. Tests, docs, CI and dev dependencies get no bump.
@@ -60,6 +61,8 @@ which Dependabot can't see.
 - **Nothing on a page loads from another site.** Fonts, icons and libraries come from npm or `source/vendor/`, and gulp
   copies them into `public/vendor/`. Styles and fonts from elsewhere are blocked.
 - **Browser files are native modules, with no bundler.** Import by relative path with the `.js` extension.
+- **Save settings with `saveSettings`,** and list new ones in `lib/settings.js`. Safari deletes cookies that only a
+  script has set after 7 days without a visit.
 - **Kiosk browsers are old.** Stick to what shipped around 2020: `??` and optional chaining are fine;
   `AbortSignal.timeout` and top-level `await` aren't.
 - **Pass server values to the page as `data-` attributes,** never inline script. Links that act like keys use
