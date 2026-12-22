@@ -461,6 +461,35 @@ test('lights follow the art once Hue is on', async ({ page, request }) => {
   expect(errors).toEqual([]);
 });
 
+// WebKit on Linux shows the page new cookies a few milliseconds after the
+// answer that set them. This stretches that out so it happens every time.
+test('lights come on when the new Hue cookies show up late', async ({ page }) => {
+  await addOldHueCookies(page, { hueRooms: 'room-1', hueEnabled: 'true' });
+  await page.addInitScript(`
+    let { get, set } = Object.getOwnPropertyDescriptor(Document.prototype, 'cookie');
+    let showAt = Infinity;
+    let realFetch = window.fetch;
+
+    window.fetch = async (url, options) => {
+      let response = await realFetch(url, options);
+
+      if (url === '/app/hue/authorize')
+        showAt = performance.now() + 200;
+
+      return response;
+    };
+
+    Object.defineProperty(document, 'cookie', {
+      get: () => get.call(document).split('; ')
+        .filter(cookie => performance.now() >= showAt || !/^hue(Access|Linked)=/.test(cookie)).join('; '),
+      set: value => set.call(document, value)
+    });
+  `);
+
+  await page.goto('/djryan');
+  await expect(page.locator('.hueIndicator')).toHaveText('on');
+});
+
 test('the Hue page asks to connect again when Hue rejects the saved bridge key', async ({ page, request }) => {
   let errors = watchErrors(page);
   await request.post(`${fake}/hue`, { data: { failure: 403, times: 100 } });
