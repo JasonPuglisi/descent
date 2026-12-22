@@ -1,5 +1,6 @@
-import { cookieEnabled, cookieExists, getCookie, setCookie } from './utility/cookies.js';
+import { cookieEnabled, cookieExists, getCookie } from './utility/cookies.js';
 import { hide, setPressed, show } from './utility/general.js';
+import { saveSettings } from './utility/settings.js';
 
 processBackground();
 processScrobbleMode();
@@ -21,7 +22,7 @@ function processChoice(group, name, fallback) {
       for (let other of options)
         setPressed(other, other === option);
 
-      setCookie(name, value);
+      saveSettings({ [name]: value });
     });
   }
 }
@@ -32,7 +33,7 @@ function processToggle(element, name, enabled) {
   element.addEventListener('click', () => {
     enabled = !enabled;
     setPressed(element, enabled);
-    setCookie(name, enabled);
+    saveSettings({ [name]: enabled });
   });
 }
 
@@ -46,7 +47,7 @@ function processBackground() {
 
   document.querySelector('.backgroundInputSave').addEventListener('click', () => {
     hide('.backgroundInputSave');
-    setCookie('defaultBackground', input.value);
+    saveSettings({ 'defaultBackground': input.value });
   });
 }
 
@@ -78,8 +79,7 @@ function processLocation() {
 
   document.querySelector('.locationInputSave').addEventListener('click', () => {
     hide('.locationInputSave');
-    setCookie('latitude', latitude.value);
-    setCookie('longitude', longitude.value);
+    saveSettings({ 'latitude': latitude.value, 'longitude': longitude.value });
   });
 }
 

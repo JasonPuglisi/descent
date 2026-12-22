@@ -60,6 +60,8 @@ which Dependabot can't see.
 - **Nothing on a page loads from another site.** Fonts, icons and libraries come from npm or `source/vendor/`, and gulp
   copies them into `public/vendor/`. Styles and fonts from elsewhere are blocked.
 - **Browser files are native modules, with no bundler.** Import by relative path with the `.js` extension.
+- **Save settings with `saveSettings`,** and list new ones in `lib/settings.js`. Safari deletes cookies that only a
+  script has set after 7 days without a visit.
 - **Kiosk browsers are old.** Stick to what shipped around 2020: `??` and optional chaining are fine;
   `AbortSignal.timeout` and top-level `await` aren't.
 - **Pass server values to the page as `data-` attributes,** never inline script. Links that act like keys use

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { beforeEach, describe, it } from 'node:test';
 
-import { cookieEnabled, cookieExists, getCookie, removeCookie, setCookie, toggleCookie } from '../source/js/utility/cookies.js';
+import { cookieEnabled, cookieExists, getCookie, removeCookie, setCookie } from '../source/js/utility/cookies.js';
 
 // Enough of a browser cookie jar to read back what was written: assigning sets
 // or expires one cookie, and reading lists them all
@@ -77,23 +77,11 @@ describe('cookies', () => {
     assert.match(header, /^units=metric; expires=[^;]+; path=\/; secure$/);
   });
 
-  it('removes and toggles', () => {
+  it('removes', () => {
     setCookie('weekday', true);
-    assert.equal(cookieEnabled('weekday'), true);
-
-    toggleCookie('weekday');
-    assert.equal(getCookie('weekday'), 'false');
-
-    toggleCookie('weekday');
     assert.equal(cookieEnabled('weekday'), true);
 
     removeCookie('weekday');
     assert.equal(cookieExists('weekday'), false);
-  });
-
-  it('treats a missing toggle as off', () => {
-    toggleCookie('seconds');
-
-    assert.equal(getCookie('seconds'), 'true');
   });
 });

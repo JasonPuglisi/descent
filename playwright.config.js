@@ -46,4 +46,4 @@ export default defineConfig({
   ]
 });
 
-export { fakePort };
+export { fakePort, port };

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { fakePort } from '../../playwright.config.js';
+import { fakePort, port } from '../../playwright.config.js';
 
 let fake = `http://127.0.0.1:${fakePort}`;
 
@@ -234,9 +234,97 @@ test('settings save to cookies', async ({ page, context }) => {
   await expect(page.locator('#bg-album')).toHaveClass(/selected/);
   await expect(page.locator('#bg-artist')).not.toHaveClass(/selected/);
 
+  // The page writes it at once, and the next test covers the server's part
+  expect(await page.evaluate('document.cookie')).toContain('background=album');
   let cookies = await context.cookies();
   expect(cookies.find(cookie => cookie.name === 'background')?.value).toBe('album');
   expect(errors).toEqual([]);
+});
+
+function isSave(response) {
+  return response.url().endsWith('/app/config/set');
+}
+
+// Which cookies a response sets for as long as browsers allow. Playwright's
+// WebKit splits the header at the comma in each date, so drop what's left over.
+async function longCookies(response) {
+  return (await response.headerValues('set-cookie'))
+    .filter(cookie => cookie.includes('; Max-Age=34560000; Path=/;'))
+    .map(cookie => cookie.split(';')[0]);
+}
+
+test('the server sets the cookie for each setting', async ({ page }) => {
+  await page.goto('/app/config');
+
+  let saved = page.waitForResponse(isSave);
+  await page.locator('#units-metric').click();
+  let response = await saved;
+
+  expect(response.status()).toBe(200);
+  expect(await longCookies(response)).toEqual(['units=metric']);
+});
+
+test('quick changes end on the last one, even when saving is slow or fails', async ({ page, context }) => {
+  let saves = [];
+  await page.route('**/app/config/set', async route => {
+    saves.push(route.request().postData());
+
+    // The first is slow, and the second never gets there
+    if (saves.length === 2)
+      return route.abort();
+
+    if (saves.length === 1)
+      await new Promise(resolve => setTimeout(resolve, 500));
+
+    return route.continue();
+  });
+
+  await page.clock.install();
+  await page.goto('/app/config');
+  let weekday = page.locator('#datetime-weekday');
+  let value = async () => (await context.cookies()).find(({ name }) => name === 'weekday')?.value;
+
+  await weekday.click();
+  await weekday.click();
+  expect(await value()).toBe('false');
+
+  await expect.poll(() => saves.length).toBe(2);
+  await expect.poll(value).toBe('false');
+
+  await skipUntil(page, 5000, async () => expect(saves).toEqual(['weekday=true', 'weekday=false', 'weekday=false']));
+  await expect.poll(value).toBe('false');
+});
+
+test('opening a page renews its settings', async ({ page, request }) => {
+  await page.goto('/app/config');
+  await page.evaluate('document.cookie = \'units=metric; path=/; secure\'');
+  await page.evaluate('document.cookie = \'unknown=1; path=/; secure\'');
+
+  for (let path of ['/', '/djryan', '/app/config', '/app/hue']) {
+    let response = await page.goto(path);
+    let cookies = await longCookies(response);
+    expect(cookies, path).toContain('units=metric');
+    expect(cookies, path).not.toContain('unknown=1');
+  }
+
+  expect((await request.get('/app/config')).headers()['set-cookie']).toBeUndefined();
+});
+
+test('settings can be posted as a form, but not from another site', async ({ request }) => {
+  let post = headers => request.post('/app/config/set', { form: { units: 'metric', lastUser: 'djryan' }, headers, maxRedirects: 0 });
+
+  for (let headers of [{}, { 'Sec-Fetch-Site': 'same-origin' }, { 'Origin': 'https://localhost:' + port }]) {
+    let response = await post(headers);
+    expect(response.status()).toBe(302);
+    expect(response.headers().location).toBe('/djryan');
+    expect(response.headers()['set-cookie']).toContain('units=metric');
+  }
+
+  for (let headers of [{ 'Sec-Fetch-Site': 'cross-site' }, { 'Origin': 'https://example.com' }, { 'Origin': 'null' }]) {
+    let response = await post(headers);
+    expect(response.status()).toBe(403);
+    expect(response.headers()['set-cookie']).toBeUndefined();
+  }
 });
 
 test('the Hue page loads without an account connected', async ({ page }) => {

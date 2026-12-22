@@ -1,7 +1,8 @@
-import { cookieEnabled, cookieExists, setCookie, toggleCookie } from './cookies.js';
+import { cookieEnabled, cookieExists, getCookie } from './cookies.js';
 import { show, toggleDisplay } from './general.js';
 import { hueAuthorized, hueRefreshable, refreshHueToken, updateHue } from './hue.js';
 import { getBackgroundType } from './images.js';
+import { saveSettings, toggleSetting } from './settings.js';
 import { resources, user } from './state.js';
 
 export async function initMenu() {
@@ -19,7 +20,8 @@ export async function initMenu() {
   setTimeout(() => { toggleDisplay('.help', false); }, 3600);
 
   // Save current user to populate index input
-  setCookie('lastUser', user);
+  if (getCookie('lastUser') !== user)
+    saveSettings({ 'lastUser': user });
 
   // Apply transparent background if required
   if (getBackgroundType() === 'transparent')
@@ -60,7 +62,7 @@ function handleKey(key) {
     case 'e': {
       let showE = false;
       if (resources.track.current.playing) {
-        toggleCookie('extendedOn');
+        toggleSetting('extendedOn');
         showE = undefined;
       }
       toggleDisplay('.userLine', showE);
@@ -70,7 +72,7 @@ function handleKey(key) {
     case 'l': {
       let on = false;
       if (resources.features.hue) {
-        toggleCookie('hueEnabled');
+        toggleSetting('hueEnabled');
         on = undefined;
       }
       toggleHue(on);
@@ -78,7 +80,7 @@ function handleKey(key) {
     }
     // Toggle date and time
     case 't': {
-      toggleCookie('datetimeOn');
+      toggleSetting('datetimeOn');
       toggleDisplay('.datetime');
       break;
     }
@@ -89,7 +91,7 @@ function handleKey(key) {
       let showW = false;
       if (resources.features.weather) {
         showW = !(!cookieExists('weatherOn') || cookieEnabled('weatherOn'));
-        setCookie('weatherOn', showW);
+        saveSettings({ 'weatherOn': showW });
       }
       toggleDisplay('.weather', showW);
       break;

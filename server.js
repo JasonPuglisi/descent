@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
 import { readCookies } from './lib/cookies.js';
 import { createLastfm } from './lib/lastfm.js';
+import { fromAnotherSite, readSettings, settingOptions } from './lib/settings.js';
 import { createSpotify } from './lib/spotify.js';
 import { createWeather } from './lib/weather.js';
 
@@ -95,7 +96,24 @@ app.get('/now{/:user}', (req, res) => {
   res.redirect(user ? `/${encodeURIComponent(user)}` : '/');
 });
 
-app.get('/', (req, res) => {
+// Every page a visitor opens renews the settings they have, so they only run
+// out on a browser that hasn't been here in over a year
+function renewSettings(req, res, next) {
+  setSettings(res, readSettings(readCookies(req.headers.cookie)));
+  res.set('Cache-Control', 'private, no-cache');
+  next();
+}
+
+function setSettings(res, settings) {
+  for (let [name, value] of Object.entries(settings)) {
+    if (value)
+      res.cookie(name, value, settingOptions);
+    else
+      res.clearCookie(name, { secure: true });
+  }
+}
+
+app.get('/', renewSettings, (req, res) => {
   let title = 'Descent';
   let users = [
     'iJason_',
@@ -122,7 +140,7 @@ app.post('/', (req, res) => {
   res.redirect(user ? `/${encodeURIComponent(user)}` : '/');
 });
 
-app.get('/:user', (req, res) => {
+app.get('/:user', renewSettings, (req, res) => {
   let title = 'Descent';
   let user = decodeURIComponent(req.params.user.substring(0, 20));
 
@@ -137,77 +155,26 @@ app.get('/app/poll/interval', (req, res) => {
   res.json({ 'lastfm': lastfm.pollInterval(), 'version': app.locals.version });
 });
 
-app.get('/app/config', (req, res) => {
+app.get('/app/config', renewSettings, (req, res) => {
   let title = 'Descent Configuration';
 
   res.render('config', { title });
 });
 
 app.post('/app/config/set', (req, res) => {
-  let cookies = [
-    {
-      'name': 'scrobbleMode',
-      'options': ['lastScrobbled', 'currentlyPlaying']
-    },
-    {
-      'name': 'background',
-      'options': ['artist', 'album', 'transparent', 'none']
-    },
-    {
-      'name': 'blur',
-      'options': ['true', 'false']
-    },
-    {
-      'name': 'defaultBackground'
-    },
-    {
-      'name': 'latitude'
-    },
-    {
-      'name': 'longitude'
-    },
-    {
-      'name': 'units',
-      'options': ['imperial', 'metric']
-    },
-    {
-      'name': '24hr',
-      'options': ['true', 'false']
-    },
-    {
-      'name': 'weekday',
-      'options': ['true', 'false']
-    },
-    {
-      'name': 'seconds',
-      'options': ['true', 'false']
-    },
-    {
-      'name': 'lastUser'
-    },
-    {
-      'name': 'weatherOn',
-      'options': ['true', 'false']
-    },
-    {
-      'name': 'datetimeOn',
-      'options': ['true', 'false']
-    },
-    {
-      'name': 'extendedOn',
-      'options': ['true', 'false']
-    }
-  ];
+  if (fromAnotherSite({ requestedWith: req.get('X-Requested-With'), fetchSite: req.get('Sec-Fetch-Site'),
+    origin: req.get('Origin'), host: req.get('Host') })) {
+    res.status(403).json({ success: false });
+    return;
+  }
 
-  for (let cookie of cookies) {
-    let name = cookie.name;
-    let options = cookie.options;
-    let selected = req.body[name];
+  setSettings(res, readSettings(req.body));
 
-    if (selected === undefined || (options !== undefined && !options.includes(selected)))
-      continue;
-
-    res.cookie(name, selected, { maxAge: 315360000000, secure: true });
+  // Our own pages save in the background and stay where they are
+  if (req.get('X-Requested-With')) {
+    res.set('Cache-Control', 'no-store');
+    res.json({ success: true });
+    return;
   }
 
   // Encoding first used to turn a missing user into the string "undefined",
@@ -314,7 +281,7 @@ function loadPollIntervals() {
 
 /* Hue functionality */
 
-app.get('/app/hue', (req, res) => {
+app.get('/app/hue', renewSettings, (req, res) => {
   let title = 'Descent Hue Setup';
 
   res.render('hue', { title });
