@@ -26,10 +26,10 @@
   },
   "private": true,
   "dependencies": {
-    "@fontsource/noto-serif": "^5.3.0",
-    "@fontsource/open-sans": "^5.3.0",
-    "@fontsource/oswald": "^5.3.0",
-    "@fontsource/source-code-pro": "^5.3.1",
+    "@fontsource/noto-serif": "^5.3.1",
+    "@fontsource/open-sans": "^5.3.1",
+    "@fontsource/oswald": "^5.3.1",
+    "@fontsource/source-code-pro": "^5.3.2",
     "@fortawesome/fontawesome-free": "7.3.1",
     "colorthief": "3.5.0",
     "express": "^5.3.0",
@@ -37,17 +37,17 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@playwright/test": "^1.65.1",
+    "@playwright/test": "^1.66.0",
     "browser-sync": "^3.0.4",
     "chroma-js": "3.3.0",
-    "eslint": "^10.16.0",
-    "globals": "^17.14.0",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
     "gulp": "^5.0.1",
     "gulp-autoprefixer": "^10.0.0",
     "gulp-sass": "^6.0.1",
     "gulp-uglify-es": "^3.0.0",
     "nodemon": "^3.1.14",
-    "sass": "^1.108.2"
+    "sass": "^1.109.0"
   },
   "resolutions": {
     "nodemon/minimatch": "^11.0.1"
