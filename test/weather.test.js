@@ -134,16 +134,80 @@ describe('createWeather', () => {
     assert.equal(calls.length, 0);
   });
 
-  it('drops expired places as new ones arrive', async () => {
+  it('drops places after an hour as new ones arrive', async () => {
     let time = 0;
     let { fetch } = fakeFetch();
     let weather = createWeather({ key: 'k', fetch, now: () => time });
 
     await weather.get('1', '1', 'metric');
     await weather.get('2', '2', 'metric');
-    time += 10 * 60 * 1000;
+    time += 60 * 60 * 1000;
     await weather.get('3', '3', 'metric');
 
     assert.equal(weather.size(), 1);
+  });
+
+  it('stays inside the free plan however many places are asked for', async t => {
+    t.mock.method(console, 'warn', () => {});
+    let time = 0;
+    let { fetch, calls } = fakeFetch();
+    let weather = createWeather({ key: 'k', fetch, now: () => time });
+    let busiest = 0;
+
+    // A new place ten times a second for an hour
+    for (let minute = 0; minute < 60; minute++) {
+      let before = calls.length;
+
+      for (let i = 0; i < 600; i++) {
+        await weather.get(minute, i / 10, 'metric');
+        time += 100;
+      }
+
+      busiest = Math.max(busiest, calls.length - before);
+    }
+
+    assert.ok(busiest <= 50, `${busiest} calls in a minute`);
+    assert.ok(calls.length * 24 * 31 < 1000000, `${calls.length} calls in an hour`);
+    assert.ok(calls.length > 1200);
+  });
+
+  it('falls back to the last answer for up to an hour once the budget is spent', async t => {
+    t.mock.method(console, 'warn', () => {});
+    let time = 0;
+    let { fetch, calls } = fakeFetch();
+    let weather = createWeather({ key: 'k', fetch, now: () => time });
+    let spend = async () => {
+      for (let i = 0; i < 40; i++)
+        await weather.get('50', i, 'metric');
+    };
+
+    let first = await weather.get('1', '1', 'metric');
+    time += 30 * 60 * 1000;
+    await spend();
+    let before = calls.length;
+
+    assert.deepEqual(await weather.get('1', '1', 'metric'), first);
+    assert.equal((await weather.get('2', '2', 'metric')).success, false);
+
+    time += 31 * 60 * 1000;
+    for (let i = 0; i < 40; i++)
+      await weather.get('51', i, 'metric');
+
+    assert.equal((await weather.get('1', '1', 'metric')).success, false);
+    assert.equal(before, 31);
+  });
+
+  it('leaves room for others when one visitor asks for a lot', async () => {
+    let { fetch, calls } = fakeFetch();
+    let weather = createWeather({ key: 'k', fetch, now: () => 0 });
+
+    for (let i = 0; i < 500; i++)
+      await weather.get('50', i / 10, 'metric', 'busy');
+
+    assert.equal(calls.length, 10);
+    assert.equal((await weather.get('1', '1', 'metric', 'other')).success, true);
+
+    // What's cached is still theirs for free
+    assert.equal((await weather.get('1', '1', 'metric', 'busy')).success, true);
   });
 });
