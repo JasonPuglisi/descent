@@ -517,6 +517,30 @@ test('the Hue page refreshes an access token Hue says has expired', async ({ pag
 // The page has to hold its own ETag. The smoke tests reach the server through
 // a self-signed certificate, which browsers won't cache responses from, so
 // this is also what a browser with its cache off sees.
+test('only images are served without a version', async ({ page, request }) => {
+  let get = async path => (await request.get(path)).status();
+
+  expect(await get('/app/static/javascripts/now.js')).toBe(404);
+  expect(await get('/app/static/stylesheets/now.css')).toBe(404);
+
+  // Every image and icon a page points to
+  for (let path of ['/', '/djryan']) {
+    await page.goto(path);
+    let links = await page.locator('img[src*="/app/static/"], link[href*="/app/static/"]')
+      .evaluateAll(elements => elements.map(element => element.src || element.href));
+
+    expect(links.length).toBeGreaterThan(5);
+
+    for (let link of links)
+      expect(await get(link), link).toBe(200);
+  }
+
+  let { icons } = await (await request.get('/app/static/images/icons/site.webmanifest')).json();
+
+  for (let { src } of icons)
+    expect(await get(src), src).toBe(200);
+});
+
 test('an open page waits on the server instead of asking over and over', async ({ page }) => {
   let asked = 0;
   page.on('request', request => {

@@ -88,16 +88,14 @@ describe('trimming', () => {
 
 describe('createLastfm', () => {
   it('sends the key, method and parameters to Last.fm', async () => {
-    let { lastfm, calls, settle } = fakeLastfm({}, () => ({ status: 200, body: { track: { userplaycount: '3', userloved: '0' } } }));
+    let { lastfm, calls, settle } = fakeLastfm({}, () => ({ status: 200, body: recentBody() }));
 
-    await settle(lastfm.trackInfo('Taio Cruz', 'Higher', 'djryan'));
+    await settle(lastfm.recentTracks('djryan'));
 
     let { url, options } = calls[0];
     assert.equal(url.origin + url.pathname, 'https://ws.audioscrobbler.com/2.0/');
-    assert.equal(url.searchParams.get('method'), 'track.getInfo');
-    assert.equal(url.searchParams.get('artist'), 'Taio Cruz');
-    assert.equal(url.searchParams.get('track'), 'Higher');
-    assert.equal(url.searchParams.get('username'), 'djryan');
+    assert.equal(url.searchParams.get('method'), 'user.getrecenttracks');
+    assert.equal(url.searchParams.get('user'), 'djryan');
     assert.equal(url.searchParams.get('api_key'), key);
     assert.equal(options.headers['User-Agent'], 'Descent/test');
   });
@@ -356,16 +354,16 @@ describe('held requests', () => {
     assert.notEqual(changed.etag, first.etag);
   });
 
-  it('answers straight away when the caller is behind or not waiting', async () => {
+  it('answers straight away when the caller is behind or has nothing yet', async () => {
     let { lastfm, scheduler } = liveLastfm();
     let { etag } = await lastfm.recentTracks('djryan');
 
     let settled = false;
-    lastfm.recentTracks('djryan', { etag: 'W/"old"', wait: true }).then(() => { settled = true; });
+    lastfm.recentTracks('djryan', { etag: 'W/"old"' }).then(() => { settled = true; });
     await scheduler.flush();
     assert.equal(settled, true);
 
-    assert.equal((await lastfm.recentTracks('djryan', { etag })).etag, etag);
+    assert.equal((await lastfm.recentTracks('djryan')).etag, etag);
   });
 
   it('holds a caller that is up to date until the track changes', async () => {
@@ -373,7 +371,7 @@ describe('held requests', () => {
     let { etag } = await lastfm.recentTracks('djryan');
 
     let answer;
-    lastfm.recentTracks('djryan', { etag, wait: true }).then(result => { answer = result; });
+    lastfm.recentTracks('djryan', { etag }).then(result => { answer = result; });
 
     // Nothing new on the next poll, so it keeps waiting
     await scheduler.advance(3000);
@@ -392,7 +390,7 @@ describe('held requests', () => {
     let { etag } = await lastfm.recentTracks('djryan');
 
     let answer;
-    lastfm.recentTracks('djryan', { etag, wait: true }).then(result => { answer = result; });
+    lastfm.recentTracks('djryan', { etag }).then(result => { answer = result; });
 
     await scheduler.advance(49000);
     assert.equal(answer, undefined);
@@ -407,7 +405,7 @@ describe('held requests', () => {
 
     let answers = [];
     for (let i = 0; i < 10; i++)
-      lastfm.recentTracks('djryan', { etag, wait: true }).then(result => answers.push(result));
+      lastfm.recentTracks('djryan', { etag }).then(result => answers.push(result));
 
     let before = state.calls;
     state.title = 'Something New';
@@ -424,7 +422,7 @@ describe('held requests', () => {
 
     let controller = new AbortController();
     let answer;
-    lastfm.recentTracks('djryan', { etag, wait: true, signal: controller.signal }).then(result => { answer = result; });
+    lastfm.recentTracks('djryan', { etag, signal: controller.signal }).then(result => { answer = result; });
     await scheduler.flush();
 
     controller.abort();
@@ -441,7 +439,7 @@ describe('held requests', () => {
     let { etag } = await lastfm.recentTracks('djryan');
 
     let answer;
-    lastfm.recentTracks('djryan', { etag, wait: true }).then(result => { answer = result; });
+    lastfm.recentTracks('djryan', { etag }).then(result => { answer = result; });
 
     // A bare null used to end the process as an unhandled rejection
     state.answer = null;
@@ -459,7 +457,7 @@ describe('held requests', () => {
     // asks again each time its hold runs out
     let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000, holdFor: 60 * 60 * 1000 });
     let { etag } = await lastfm.recentTracks('djryan');
-    lastfm.recentTracks('djryan', { etag, wait: true, signal: new AbortController().signal });
+    lastfm.recentTracks('djryan', { etag, signal: new AbortController().signal });
 
     let refuseOnce = async () => {
       state.status = 429;
@@ -491,10 +489,10 @@ describe('held requests', () => {
     assert.equal(lastfm.pollInterval(), 6000);
   });
 
-  it('backs off on a refusal that isn\'t JSON, and on one for play counts', async () => {
+  it('backs off on a refusal that isn\'t JSON', async () => {
     let refused = { status: 429, json: async () => { throw new SyntaxError('Unexpected token'); } };
     let lastfm = createLastfm({ key, baseInterval: 3000, fetch: async () => refused });
-    let { status, body } = await lastfm.artistInfo('Taio Cruz', 'djryan');
+    let { status, body } = await lastfm.recentTracks('djryan');
 
     assert.equal(status, 429);
     assert.equal(body.error, 29);
@@ -525,7 +523,7 @@ describe('held requests', () => {
 
     for (let i = 0; i < 24; i++) {
       let { etag } = await lastfm.recentTracks(`user${i}`);
-      lastfm.recentTracks(`user${i}`, { etag, wait: true });
+      lastfm.recentTracks(`user${i}`, { etag });
       await scheduler.advance(500);
     }
 
@@ -631,7 +629,7 @@ describe('track details', () => {
     assert.equal(first.body.track.title, 'Higher');
 
     let second;
-    lastfm.recentTracks('djryan', { etag: first.etag, wait: true }).then(result => { second = result; });
+    lastfm.recentTracks('djryan', { etag: first.etag }).then(result => { second = result; });
     await scheduler.flush();
     assert.equal(second, undefined);
 
@@ -687,7 +685,7 @@ describe('track details', () => {
     assert.equal(first.body.details.artistScrobbles, '120');
 
     let second;
-    lastfm.recentTracks('djryan', { etag: first.etag, wait: true }).then(result => { second = result; });
+    lastfm.recentTracks('djryan', { etag: first.etag }).then(result => { second = result; });
 
     // Both keep failing for a while, less and less often
     await scheduler.advance(10 * 60 * 1000);
@@ -714,7 +712,7 @@ describe('track details', () => {
     assert.equal(first.body.details.albumImage, 'https://i.scdn.co/album');
 
     let second;
-    lastfm.recentTracks('djryan', { etag: first.etag, wait: true }).then(result => { second = result; });
+    lastfm.recentTracks('djryan', { etag: first.etag }).then(result => { second = result; });
     await scheduler.advance(60 * 1000);
 
     assert.equal(answers.length, 0);
@@ -729,7 +727,7 @@ describe('track details', () => {
     state.errors['track.getInfo'] = 6;
 
     let { etag } = await lastfm.recentTracks('djryan');
-    lastfm.recentTracks('djryan', { etag, wait: true });
+    lastfm.recentTracks('djryan', { etag });
     await scheduler.advance(10 * 60 * 1000);
 
     assert.equal(looked, 1);
@@ -747,7 +745,7 @@ describe('track details', () => {
     state.title = 'Next One';
     clock.time += 4000;
     let { etag } = await lastfm.recentTracks('djryan');
-    lastfm.recentTracks('djryan', { etag, wait: true });
+    lastfm.recentTracks('djryan', { etag });
     await scheduler.advance(10 * 60 * 1000);
 
     assert.deepEqual(titles, ['Higher', 'Next One']);
@@ -785,7 +783,7 @@ describe('one visitor among many', () => {
       let etag;
 
       for (;;) {
-        let result = await lastfm.recentTracks(user, { etag, wait: true, visitor });
+        let result = await lastfm.recentTracks(user, { etag, visitor });
 
         // Standing in for the page's wait after an error
         if (result.status !== 200) {
@@ -842,7 +840,7 @@ describe('one visitor among many', () => {
     let etag = other.answers[0].etag;
 
     for (let i = 0; i < 1200; i++) {
-      lastfm.recentTracks(`user${i}`, { etag, wait: i % 2 === 0, visitor: 'busy' });
+      lastfm.recentTracks(`user${i}`, { etag: i % 2 ? undefined : etag, visitor: 'busy' });
       await scheduler.advance(100);
     }
 
@@ -884,8 +882,8 @@ describe('one visitor among many', () => {
 
     let { etag } = await lastfm.recentTracks('djryan', { visitor: 'other' });
     let controller = new AbortController();
-    lastfm.recentTracks('djryan', { etag, wait: true, visitor: 'other', signal: controller.signal });
-    lastfm.recentTracks('djryan', { etag, wait: true, visitor: 'office' });
+    lastfm.recentTracks('djryan', { etag, visitor: 'other', signal: controller.signal });
+    lastfm.recentTracks('djryan', { etag, visitor: 'office' });
     await scheduler.advance(6000);
 
     controller.abort();
@@ -895,19 +893,5 @@ describe('one visitor among many', () => {
 
     assert.equal(lastfm.waiting(), 1);
     assert.equal(state.calls, before);
-  });
-
-  it('limits play count lookups, which nothing else holds back', async () => {
-    let { lastfm, state, clock } = liveLastfm();
-    let statuses = [];
-
-    for (let i = 0; i < 30; i++) {
-      statuses.push((await lastfm.artistInfo(`Artist ${i}`, 'djryan', 'busy')).status);
-      clock.time += 250;
-    }
-
-    // Fifteen at once, and one more for each two seconds
-    assert.equal(state.calls, 18);
-    assert.equal(statuses.at(-1), 429);
   });
 });
