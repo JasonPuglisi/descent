@@ -30,7 +30,7 @@ npm run dev                                       # rebuild and reload on save, 
 | One module | `node --test test/<name>.test.js` |
 | Anything a page shows or loads | `npm run smoke`. Once per machine: `npx playwright install chromium webkit` |
 | A new environment variable | it's in `.github/workflows/deploy-app-engine.yaml` and the README. Otherwise it's silently missing in production |
-| `scripts/clean-registry.js` | a run with `DRY_RUN=1` lists only what you expect |
+| `scripts/clean-registry.js` or `scripts/clean-versions.js` | a run with `DRY_RUN=1` lists only what you expect |
 
 Tests use `node:test` with no framework. Put logic worth testing in a module that imports without a server, a DOM or
 keys, and pass in what it depends on, as `lib/spotify.js` does.
@@ -40,6 +40,17 @@ keys, and pass in what it depends on, as `lib/spotify.js` does.
 **Merging to `main` deploys to production.** There is no staging. The deploy waits for the `build` and `smoke` jobs,
 and then `scripts/check-deploy.js` checks the live site. If only that step fails, the new version is already out.
 Cloudflare usually blocks that check on GitHub, which shows as a warning, so also run it yourself after a release.
+
+To undo a release, send traffic back to an earlier one. Each release is an App Engine version named after it, and the
+last three are kept. Open displays reload themselves onto it within a minute or so. The next deploy takes traffic again,
+so fix or revert on `main` before merging anything else.
+
+```bash
+gcloud app versions list --project "$PROJECT"                                  # find the one to go back to
+gcloud app services set-traffic default --splits v2-13-14=1 --project "$PROJECT"
+```
+
+`PROJECT` is `GCP_PROJECT_ID` in the repository's Actions variables.
 
 Bump `version` in `package.json` only when a PR changes what runs: patch for fixes and runtime dependencies, minor for
 features, major for breaking cookies, stored settings or self-hosting. Tests, docs, CI and dev dependencies get no bump.
