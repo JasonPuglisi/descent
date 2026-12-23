@@ -30,6 +30,27 @@ describe('createBudget', () => {
     assert.equal(budget.take(1), true);
   });
 
+  it('scales down, and back up without a free burst', () => {
+    let { now, pass } = clock();
+    let budget = createBudget({ rate: 4, burst: 8, now });
+    let taken = () => Array.from({ length: 20 }, () => budget.take()).filter(Boolean).length;
+
+    budget.scale(1 / 2);
+    assert.equal(taken(), 4);
+    pass(1);
+    assert.equal(taken(), 2);
+
+    budget.scale(1);
+    assert.equal(taken(), 0);
+    pass(1);
+    assert.equal(taken(), 4);
+
+    // Always room for one call
+    budget.scale(1 / 100);
+    pass(100);
+    assert.equal(taken(), 1);
+  });
+
   it('logs running out at most once a minute', t => {
     let { now, pass } = clock();
     let warn = t.mock.method(console, 'warn', () => {});
