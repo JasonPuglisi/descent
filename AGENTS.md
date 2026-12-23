@@ -13,8 +13,8 @@ starting it.
    tokens live in httpOnly cookies; the page only sees the `hueAccess` and `hueLinked` flags.
 2. **An open display keeps working** for weeks without anyone touching it: through deploys, API outages and lost
    connections. Weather, art and lights can each fail without taking the page down.
-3. **It stays inside the free tiers and rate limits,** however many displays are open. `lib/lastfm.js` explains how one
-   Last.fm budget is shared.
+3. **It stays inside the free tiers and rate limits,** however many displays are open. `lib/budget.js` has the shared
+   and per-visitor budgets, and `lib/lastfm.js` explains how one Last.fm budget is shared.
 
 ## Checking your work
 
@@ -70,6 +70,8 @@ which Dependabot can't see.
   `data-key`.
 - **Turning off Cloudflare's proxy takes the site down.** App Engine's firewall only allows
   [Cloudflare's addresses](https://www.cloudflare.com/ips/). If Cloudflare adds any, the firewall needs them too.
+- **Per-visitor budgets need the `CF-Connecting-IP` header.** Without it only the shared budgets apply, so leave
+  Cloudflare's "Remove visitor IP headers" off.
 - **Held requests count toward App Engine's concurrency limit,** which is why `app.yaml` raises it.
 - **Weather needs location permission,** so it looks broken in a headless browser.
 - The landing page picks from real Last.fm accounts listed in `server.js`. `ben-xo` has loved tracks, which helps when
