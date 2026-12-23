@@ -71,7 +71,7 @@ async function watchRecentTracks() {
 async function getRecentTracks() {
   let controller = new AbortController();
   let timer = setTimeout(() => controller.abort(), holdTimeout);
-  let url = `/app/lastfm/recent?${new URLSearchParams({ user, 'wait': 1 })}`;
+  let url = `/app/lastfm/recent?${new URLSearchParams({ user })}`;
 
   try {
     // no-store keeps the browser's cache out of it, so the If-None-Match

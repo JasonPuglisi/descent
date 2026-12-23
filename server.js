@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
-import { createVisitorBudgets, visitorKey } from './lib/budget.js';
+import { visitorKey } from './lib/budget.js';
 import { readCookies } from './lib/cookies.js';
 import { createLastfm } from './lib/lastfm.js';
 import { fromAnotherSite, readSettings, settingOptions } from './lib/settings.js';
@@ -64,7 +64,10 @@ app.use((req, res, next) => {
   next();
 });
 app.use(app.locals.assets, express.static('public'));
-app.use('/app/static/', express.static('public'));
+
+// Icons and the landing page's background keep the same address between
+// releases. Nothing else is served without the version.
+app.use('/app/static/images', express.static('public/images'));
 
 // Who's asking, so one visitor can't use up what everyone shares
 function visitorOf(req) {
@@ -226,43 +229,16 @@ app.get('/app/lastfm/recent', (req, res) => {
     return;
   }
 
-  // Pages that pass wait get held until the answer changes, so they can ask
-  // again straight away instead of polling on a timer. Without it this answers
-  // immediately, which is what pages from before this change expect.
+  // Held until the answer changes, so pages can ask again straight away instead
+  // of polling on a timer
   let controller = new AbortController();
   res.on('close', () => controller.abort());
 
   sendLastfm(res, lastfm.recentTracks(user, {
     etag: req.get('If-None-Match'),
-    wait: req.query.wait === '1',
     signal: controller.signal,
     visitor: visitorOf(req)
   }));
-});
-
-app.get('/app/lastfm/artist', (req, res) => {
-  let artist = queryString(req.query.artist, 512);
-  let user = queryString(req.query.user, 64);
-
-  if (!artist || !user) {
-    res.status(400).json({ error: 6, message: 'Missing artist or user' });
-    return;
-  }
-
-  sendLastfm(res, lastfm.artistInfo(artist, user, visitorOf(req)));
-});
-
-app.get('/app/lastfm/track', (req, res) => {
-  let artist = queryString(req.query.artist, 512);
-  let track = queryString(req.query.track, 512);
-  let user = queryString(req.query.user, 64);
-
-  if (!artist || !track || !user) {
-    res.status(400).json({ error: 6, message: 'Missing artist, track or user' });
-    return;
-  }
-
-  sendLastfm(res, lastfm.trackInfo(artist, track, user, visitorOf(req)));
 });
 
 /* System functionality */
@@ -606,38 +582,6 @@ app.post('/app/hue/api/light', async (req, res) => {
   }
 
   res.json(result.data);
-});
-
-/* Spotify functionality */
-
-// Art now arrives with the track from the Last.fm proxy. These two are what
-// pages from before 2.13.0 still ask, until they reload. Each song takes one
-// of both, and finding a track can take three searches, so a visitor's burst is
-// half of Spotify's.
-let spotifyVisitors = createVisitorBudgets({ rate: 1 / 10, burst: 5 });
-
-app.post('/app/spotify/track', async (req, res) => {
-  if (!spotifyVisitors.take(visitorOf(req))) {
-    res.json({ success: false });
-    return;
-  }
-
-  let track = await spotify.searchTrack(String(req.body.artist || ''), String(req.body.title || ''),
-    String(req.body.album || ''));
-
-  res.json(track ? { ...track, success: true } : { success: false });
-});
-
-app.post('/app/spotify/artist', async (req, res) => {
-  if (!spotifyVisitors.take(visitorOf(req))) {
-    res.json({ success: false });
-    return;
-  }
-
-  let id = queryString(req.body.artist, 64);
-  let artist = id ? await spotify.getArtist(id) : null;
-
-  res.json(artist ? { ...artist, success: true } : { success: false });
 });
 
 /* Weather (OpenWeatherMap) functionality */
