@@ -99,10 +99,15 @@ jobs:
         run: unzip deploy.zip
       - name: Cleanup build files
         run: rm deploy.zip
+      # Each release is a version of its own, so traffic can go back to the one
+      # before. Version names can't have dots.
+      - name: Name the version
+        id: version
+        run: echo "name=v$(jq -r .version package.json | tr . -)" >> "$GITHUB_OUTPUT"
       - name: Deploy to GCP App Engine
         uses: google-github-actions/deploy-appengine@54d5fc7167ec790eb0233905e3cef384221b4619 # v3.0.1
         with:
-          version: main
+          version: ${{ steps.version.outputs.name }}
           env_vars: |-
             HUE_CLIENT=${{ vars.HUE_CLIENT }}
             HUE_SECRET=${{ secrets.HUE_SECRET }}
@@ -120,6 +125,12 @@ jobs:
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
           REPOSITORY: projects/${{ vars.GCP_PROJECT_ID }}/locations/us-west2/repositories/gae-standard
         run: node scripts/clean-registry.js
+      - name: Delete old versions
+        continue-on-error: true
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+          PROJECT: ${{ vars.GCP_PROJECT_ID }}
+        run: node scripts/clean-versions.js
       # Last, so the cleanup still runs when this fails. By then the deploy is
       # already live, so a failure means someone should look at the site.
       - name: Check the live site
