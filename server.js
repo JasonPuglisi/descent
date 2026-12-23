@@ -1,6 +1,7 @@
 import express from 'express';
 import { randomBytes } from 'crypto';
 import { readFileSync } from 'fs';
+import { createVisitorBudgets, visitorKey } from './lib/budget.js';
 import { readCookies } from './lib/cookies.js';
 import { createLastfm } from './lib/lastfm.js';
 import { fromAnotherSite, readSettings, settingOptions } from './lib/settings.js';
@@ -64,6 +65,11 @@ app.use((req, res, next) => {
 });
 app.use(app.locals.assets, express.static('public'));
 app.use('/app/static/', express.static('public'));
+
+// Who's asking, so one visitor can't use up what everyone shares
+function visitorOf(req) {
+  return visitorKey(req.get('CF-Connecting-IP'));
+}
 
 let pollIntervals = {
   'lastfm': 3000
@@ -229,7 +235,8 @@ app.get('/app/lastfm/recent', (req, res) => {
   sendLastfm(res, lastfm.recentTracks(user, {
     etag: req.get('If-None-Match'),
     wait: req.query.wait === '1',
-    signal: controller.signal
+    signal: controller.signal,
+    visitor: visitorOf(req)
   }));
 });
 
@@ -242,7 +249,7 @@ app.get('/app/lastfm/artist', (req, res) => {
     return;
   }
 
-  sendLastfm(res, lastfm.artistInfo(artist, user));
+  sendLastfm(res, lastfm.artistInfo(artist, user, visitorOf(req)));
 });
 
 app.get('/app/lastfm/track', (req, res) => {
@@ -255,7 +262,7 @@ app.get('/app/lastfm/track', (req, res) => {
     return;
   }
 
-  sendLastfm(res, lastfm.trackInfo(artist, track, user));
+  sendLastfm(res, lastfm.trackInfo(artist, track, user, visitorOf(req)));
 });
 
 /* System functionality */
@@ -604,8 +611,17 @@ app.post('/app/hue/api/light', async (req, res) => {
 /* Spotify functionality */
 
 // Art now arrives with the track from the Last.fm proxy. These two are what
-// pages from before 2.13.0 still ask, until they reload.
+// pages from before 2.13.0 still ask, until they reload. Each song takes one
+// of both, and finding a track can take three searches, so a visitor's burst is
+// half of Spotify's.
+let spotifyVisitors = createVisitorBudgets({ rate: 1 / 10, burst: 5 });
+
 app.post('/app/spotify/track', async (req, res) => {
+  if (!spotifyVisitors.take(visitorOf(req))) {
+    res.json({ success: false });
+    return;
+  }
+
   let track = await spotify.searchTrack(String(req.body.artist || ''), String(req.body.title || ''),
     String(req.body.album || ''));
 
@@ -613,6 +629,11 @@ app.post('/app/spotify/track', async (req, res) => {
 });
 
 app.post('/app/spotify/artist', async (req, res) => {
+  if (!spotifyVisitors.take(visitorOf(req))) {
+    res.json({ success: false });
+    return;
+  }
+
   let id = queryString(req.body.artist, 64);
   let artist = id ? await spotify.getArtist(id) : null;
 
@@ -627,7 +648,7 @@ if (!process.env.OPENWEATHERMAP_KEY)
 let weather = createWeather({ key: process.env.OPENWEATHERMAP_KEY });
 
 app.post('/app/weather', async (req, res) => {
-  res.json(await weather.get(req.body.latitude, req.body.longitude, req.body.units));
+  res.json(await weather.get(req.body.latitude, req.body.longitude, req.body.units, visitorOf(req)));
 });
 
 /* Application runtime */

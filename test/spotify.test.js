@@ -179,6 +179,24 @@ function fakeSpotify({ tokenStatus = 200, searchStatus = 200, artistStatus = 200
 let higher = { artist: 'Taio Cruz', title: 'Higher', album: 'Rokstarr' };
 
 describe('createSpotify', () => {
+  it('keeps calls to the budget and says when art has to wait', async () => {
+    let { spotify, calls, clock } = fakeSpotify();
+    let api = () => calls.filter(call => call.hostname === 'api.spotify.com').length;
+    let results = [];
+
+    for (let i = 0; i < 100; i++)
+      results.push(await spotify.artwork({ ...higher, title: `Track ${i}` }));
+
+    assert.equal(api(), 30);
+    assert.equal(results[0].failed, undefined);
+    assert.equal(results.at(-1).failed, true);
+
+    // It isn't remembered as having no art, so it's there once there's room
+    clock.time += 10 * 1000;
+    assert.deepEqual(await spotify.artwork({ ...higher, title: 'Track 99' }),
+      { album: 'https://i.scdn.co/rokstarr', artist: 'https://i.scdn.co/taio' });
+  });
+
   it('finds album and artist art for a track', async () => {
     let { spotify } = fakeSpotify();
 

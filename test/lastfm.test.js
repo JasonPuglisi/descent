@@ -699,3 +699,139 @@ describe('track details', () => {
     assert.equal('details' in body, false);
   });
 });
+
+describe('one visitor among many', () => {
+  // What a display does: ask with what it has, and ask again after each answer
+  function display(lastfm, user, visitor) {
+    let seen = { answers: [], errors: 0 };
+
+    (async () => {
+      let etag;
+
+      for (;;) {
+        let result = await lastfm.recentTracks(user, { etag, wait: true, visitor });
+
+        // Standing in for the page's wait after an error
+        if (result.status !== 200) {
+          seen.errors++;
+          return;
+        }
+
+        etag = result.etag;
+        seen.title = result.body.track.title;
+        seen.answers.push(result);
+      }
+    })();
+
+    return seen;
+  }
+
+  it('follows five people live and the rest each time a hold runs out', async () => {
+    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000 });
+    let displays = [];
+
+    for (let i = 0; i < 7; i++) {
+      displays.push(display(lastfm, `user${i}`, 'office'));
+      await scheduler.advance(1000);
+    }
+
+    assert.ok(displays.every(({ title }) => title === 'Higher'));
+    state.title = 'Something New';
+    await scheduler.advance(5000);
+    assert.deepEqual(displays.map(({ title }) => title === 'Something New'), [true, true, true, true, true, false, false]);
+
+    await scheduler.advance(50000);
+    assert.ok(displays.every(({ title }) => title === 'Something New'));
+    assert.ok(displays.every(({ errors }) => errors === 0));
+  });
+
+  it('follows any number of displays of the same person live', async () => {
+    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000 });
+    let displays = Array.from({ length: 20 }, () => display(lastfm, 'djryan', 'office'));
+
+    await scheduler.advance(1000);
+    state.title = 'Something New';
+    await scheduler.advance(3000);
+
+    assert.ok(displays.every(({ title }) => title === 'Something New'));
+  });
+
+  it('leaves the budget and the speed to everyone else', async () => {
+    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000, details: true });
+    let other = display(lastfm, 'djryan', 'other');
+    await scheduler.advance(1000);
+
+    // Someone new ten times a second for two minutes, some of them held
+    let before = state.calls;
+    let etag = other.answers[0].etag;
+
+    for (let i = 0; i < 1200; i++) {
+      lastfm.recentTracks(`user${i}`, { etag, wait: i % 2 === 0, visitor: 'busy' });
+      await scheduler.advance(100);
+    }
+
+    let rate = (state.calls - before) / 120;
+    assert.ok(rate < 3, `${rate} calls a second of 4`);
+    assert.ok(lastfm.pollInterval() <= 4000, `polling every ${lastfm.pollInterval()} ms`);
+
+    state.title = 'Something New';
+    await scheduler.advance(5000);
+    assert.equal(other.title, 'Something New');
+    assert.equal(other.errors, 0);
+
+    // A newcomer gets in too
+    let newcomer = await lastfm.recentTracks('ben-xo', { visitor: 'newcomer' });
+    assert.equal(newcomer.status, 200);
+  });
+
+  it('keeps nothing for people it turned away', async () => {
+    let { lastfm, state } = liveLastfm();
+
+    for (let i = 0; i < 9; i++)
+      await lastfm.recentTracks(`user${i}`, { visitor: 'busy' });
+
+    let before = state.calls;
+    let turnedAway = await lastfm.recentTracks('someone', { visitor: 'busy' });
+
+    assert.equal(turnedAway.status, 429);
+    assert.equal(turnedAway.body.error, 29);
+    assert.equal(state.calls, before);
+  });
+
+  it('stops polling when only the ones past the limit are left', async () => {
+    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000 });
+
+    for (let i = 0; i < 5; i++) {
+      await lastfm.recentTracks(`user${i}`, { visitor: 'office' });
+      await scheduler.advance(1000);
+    }
+
+    let { etag } = await lastfm.recentTracks('djryan', { visitor: 'other' });
+    let controller = new AbortController();
+    lastfm.recentTracks('djryan', { etag, wait: true, visitor: 'other', signal: controller.signal });
+    lastfm.recentTracks('djryan', { etag, wait: true, visitor: 'office' });
+    await scheduler.advance(6000);
+
+    controller.abort();
+    await scheduler.advance(3000);
+    let before = state.calls;
+    await scheduler.advance(20000);
+
+    assert.equal(lastfm.waiting(), 1);
+    assert.equal(state.calls, before);
+  });
+
+  it('limits play count lookups, which nothing else holds back', async () => {
+    let { lastfm, state, clock } = liveLastfm();
+    let statuses = [];
+
+    for (let i = 0; i < 30; i++) {
+      statuses.push((await lastfm.artistInfo(`Artist ${i}`, 'djryan', 'busy')).status);
+      clock.time += 250;
+    }
+
+    // Twelve at once, and one more for each four seconds
+    assert.equal(state.calls, 13);
+    assert.equal(statuses.at(-1), 429);
+  });
+});
