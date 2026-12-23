@@ -42,6 +42,8 @@ jobs:
         with:
           name: app-engine
           path: deploy.zip
+          # Only the deploy job needs it, so it goes sooner than the logs do
+          retention-days: 7
 
   # The real server in a real browser, with every upstream API faked, so a page
   # that breaks without failing a unit test never reaches production
