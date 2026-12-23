@@ -148,7 +148,7 @@ describe('createLastfm', () => {
   });
 
   it('holds upstream calls to the budget however often they are asked for', async () => {
-    let { lastfm, calls, clock, settle } = fakeLastfm({ rate: 4 }, () => ({ status: 200, body: recentBody() }));
+    let { lastfm, calls, clock, settle } = fakeLastfm({ rate: 4, burst: 4 }, () => ({ status: 200, body: recentBody() }));
 
     // Forty different users in the same instant
     let results = await settle(Promise.all(Array.from({ length: 40 }, (_, i) => lastfm.recentTracks(`user${i}`))));
@@ -163,7 +163,7 @@ describe('createLastfm', () => {
   });
 
   it('serves the last answer instead of an error when over budget', async () => {
-    let { lastfm, clock, settle } = fakeLastfm({ rate: 1, baseInterval: 1000 });
+    let { lastfm, clock, settle } = fakeLastfm({ rate: 1, burst: 1, baseInterval: 1000 });
 
     await settle(lastfm.recentTracks('djryan'));
 
@@ -457,19 +457,95 @@ describe('held requests', () => {
   it('slows the poll down when Last.fm rate limits, and recovers', async () => {
     // A hold long enough to cover the recovery, standing in for a page that
     // asks again each time its hold runs out
-    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000, holdFor: 10 * 60 * 1000 });
+    let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000, holdFor: 60 * 60 * 1000 });
     let { etag } = await lastfm.recentTracks('djryan');
     lastfm.recentTracks('djryan', { etag, wait: true, signal: new AbortController().signal });
 
-    state.status = 429;
-    await scheduler.advance(3000);
+    let refuseOnce = async () => {
+      state.status = 429;
+      await scheduler.advance(3000);
+      state.status = 200;
+      assert.equal(lastfm.pollInterval(), 6000);
+    };
+
+    await refuseOnce();
+    await scheduler.advance(50 * 1000);
     assert.equal(lastfm.pollInterval(), 6000);
-
-    state.status = 200;
-    for (let i = 0; i < 20; i++)
-      await scheduler.advance(6000);
-
+    await scheduler.advance(20 * 1000);
     assert.equal(lastfm.pollInterval(), 3000);
+
+    // Refused again after easing back, so it waits longer this time
+    await refuseOnce();
+    await scheduler.advance(70 * 1000);
+    assert.equal(lastfm.pollInterval(), 6000);
+    await scheduler.advance(70 * 1000);
+    assert.equal(lastfm.pollInterval(), 3000);
+  });
+
+  it('counts refusals that arrive together as one', async () => {
+    let { lastfm, state } = liveLastfm({ baseInterval: 3000 });
+
+    state.status = 429;
+    await Promise.all(Array.from({ length: 15 }, (_, i) => lastfm.recentTracks(`user${i}`)));
+
+    assert.equal(lastfm.pollInterval(), 6000);
+  });
+
+  it('backs off on a refusal that isn\'t JSON, and on one for play counts', async () => {
+    let refused = { status: 429, json: async () => { throw new SyntaxError('Unexpected token'); } };
+    let lastfm = createLastfm({ key, baseInterval: 3000, fetch: async () => refused });
+    let { status, body } = await lastfm.artistInfo('Taio Cruz', 'djryan');
+
+    assert.equal(status, 429);
+    assert.equal(body.error, 29);
+    assert.equal(lastfm.pollInterval(), 6000);
+  });
+
+  it('settles under a limit lower than its own rate', async () => {
+    let clock = { time: 1000000 };
+    let scheduler = fakeScheduler(clock);
+    let answered = [];
+    let refusals = [];
+
+    // Five a second, averaged over ten seconds, with 24 people watched
+    let fetch = async () => {
+      answered = answered.filter(time => clock.time - time < 10000);
+
+      if (answered.length >= 50) {
+        refusals.push(clock.time);
+        return { status: 429, json: async () => ({ error: 29, message: 'Rate Limit Exceeded' }) };
+      }
+
+      answered.push(clock.time);
+      return { status: 200, json: async () => recentBody() };
+    };
+
+    let lastfm = createLastfm({ key, fetch, baseInterval: 3000, holdFor: 3 * 60 * 60 * 1000, now: () => clock.time,
+      setTimeout: scheduler.setTimeout, clearTimeout: scheduler.clearTimeout });
+
+    for (let i = 0; i < 24; i++) {
+      let { etag } = await lastfm.recentTracks(`user${i}`);
+      lastfm.recentTracks(`user${i}`, { etag, wait: true });
+      await scheduler.advance(500);
+    }
+
+    // Displays ask again as holds run out, which is what keeps people watched
+    let run = async minutes => {
+      for (let i = 0; i < minutes * 2; i++) {
+        for (let j = 0; j < 24; j++)
+          await lastfm.recentTracks(`user${j}`);
+
+        await scheduler.advance(30000);
+      }
+    };
+
+    await run(60);
+    let before = refusals.length;
+    await run(60);
+
+    assert.ok(before > 0);
+    assert.ok(refusals.length - before < 100, `${refusals.length - before} refusals in the second hour`);
+    assert.ok(lastfm.pollInterval() <= 12000);
   });
 });
 
@@ -726,11 +802,11 @@ describe('one visitor among many', () => {
     return seen;
   }
 
-  it('follows five people live and the rest each time a hold runs out', async () => {
+  it('follows eight people live and the rest each time a hold runs out', async () => {
     let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000 });
     let displays = [];
 
-    for (let i = 0; i < 7; i++) {
+    for (let i = 0; i < 10; i++) {
       displays.push(display(lastfm, `user${i}`, 'office'));
       await scheduler.advance(1000);
     }
@@ -738,7 +814,7 @@ describe('one visitor among many', () => {
     assert.ok(displays.every(({ title }) => title === 'Higher'));
     state.title = 'Something New';
     await scheduler.advance(5000);
-    assert.deepEqual(displays.map(({ title }) => title === 'Something New'), [true, true, true, true, true, false, false]);
+    assert.deepEqual(displays.map(({ title }) => title === 'Something New'), [...Array(8).fill(true), false, false]);
 
     await scheduler.advance(50000);
     assert.ok(displays.every(({ title }) => title === 'Something New'));
@@ -771,7 +847,7 @@ describe('one visitor among many', () => {
     }
 
     let rate = (state.calls - before) / 120;
-    assert.ok(rate < 3, `${rate} calls a second of 4`);
+    assert.ok(rate < 6, `${rate} calls a second of 10`);
     assert.ok(lastfm.pollInterval() <= 4000, `polling every ${lastfm.pollInterval()} ms`);
 
     state.title = 'Something New';
@@ -787,7 +863,7 @@ describe('one visitor among many', () => {
   it('keeps nothing for people it turned away', async () => {
     let { lastfm, state } = liveLastfm();
 
-    for (let i = 0; i < 9; i++)
+    for (let i = 0; i < 13; i++)
       await lastfm.recentTracks(`user${i}`, { visitor: 'busy' });
 
     let before = state.calls;
@@ -801,7 +877,7 @@ describe('one visitor among many', () => {
   it('stops polling when only the ones past the limit are left', async () => {
     let { lastfm, state, scheduler } = liveLastfm({ baseInterval: 3000 });
 
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 8; i++) {
       await lastfm.recentTracks(`user${i}`, { visitor: 'office' });
       await scheduler.advance(1000);
     }
@@ -830,8 +906,8 @@ describe('one visitor among many', () => {
       clock.time += 250;
     }
 
-    // Twelve at once, and one more for each four seconds
-    assert.equal(state.calls, 13);
+    // Fifteen at once, and one more for each two seconds
+    assert.equal(state.calls, 18);
     assert.equal(statuses.at(-1), 429);
   });
 });
